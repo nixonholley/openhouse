@@ -44,7 +44,7 @@ and rotation flows have not been run end to end against a real opencode. The hub
 `oh-*` executables are on the PATH inside OpenCode sessions where the plugin is enabled (the plugin prepends the plugin's `bin/` directory to every shell command's PATH). To run one by hand, call it by its install path. For a local checkout that is the repository itself (`<repo>/bin/oh-slot status`); for a global install (`opencode plugin add github:nixonholley/openhouse`) the install path is the plugin's folder in opencode's plugin cache, find it with
 
 ```
-find ~/.cache/opencode -maxdepth 6 -path '*openhouse/bin/oh-hub' | head -1
+find ~/.cache/opencode -path '*openhouse/bin/oh-hub' | head -1
 ```
 
 (`opencode plugin list` shows the plugin's id and version, not the path.) The cache path can change with the next plugin

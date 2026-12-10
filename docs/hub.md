@@ -41,7 +41,7 @@ One opencode session in the owner's work folder, the folder above every project,
   agents run in), made stricter where the project's own `.openhouse/settings.json` says so.
 - **Starting it: `oh-hub start`** (bare, in a session, the plugin puts `bin/` on PATH, or by install path in a terminal:
   `<installPath>/bin/oh-hub start`, where `<installPath>` is the repository for a local checkout or the plugin's cache folder
-  for a global install, `find ~/.cache/opencode -maxdepth 6 -path '*openhouse/bin/oh-hub' | head -1`). It runs in the work folder:
+  for a global install, `find ~/.cache/opencode -path '*openhouse/bin/oh-hub' | head -1`). It runs in the work folder:
   it opens the hub in a tmux session named after it, running
   `opencode` for the hub, and attaches; when that session already runs the hub it only attaches, and it never starts a
   second one. Inside tmux it starts nothing and prints the lines to start the hub beside your session. At every start the
