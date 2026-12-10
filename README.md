@@ -58,13 +58,15 @@ opencode plugin add github:nixonholley/openhouse
 
 Then open a session and check: `opencode plugin list` (the plugin's id and version show up).
 
-The plugin package does not install its skills: opencode discovers skills only from `.opencode/skills/` in a project folder or in the global skills directory (`~/.config/opencode/skills/`). To load `/openhouse:*` in any project, copy the skills from this repository there once:
+The plugin package includes its skills (in its `.opencode/skills/`), but opencode discovers them from a `.opencode/skills/` folder in a project or the global skills directory (`~/.config/opencode/skills/`), not from the plugin package. To load `/openhouse:*` in any project, copy the skills there once — from the repository, or from the installed package:
 
 ```
 cp -r <this repository>/.opencode/skills/. ~/.config/opencode/skills/
+# or, for a global install:
+# cp -r $(find ~/.cache/opencode -path '*openhouse/.opencode/skills' -maxdepth 9 | head -1)/. ~/.config/opencode/skills/
 ```
 
-(If you work inside this repository, local discovery loads them already; running from the repo leaves this step alone.)
+(If you work inside this repository, local discovery loads the skills already; running from the repo leaves this step alone.)
 
 ## For an agent installing this
 

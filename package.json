@@ -19,7 +19,8 @@
     ".opencode/plugins/openhouse/package.json",
     "bin",
     "roles",
-    "rules"
+    "rules",
+    ".opencode/skills"
   ],
   "dependencies": {
     "@opencode/plugin": "latest"
