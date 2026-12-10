@@ -244,7 +244,7 @@ export default Plugin.define({
           notedSessions.add(sessionID)
           event.system?.push?.({
             type: "text",
-            text: `This session is the owner's ${PLUGIN_NAME} hub (${hub}/.openhouse-hub). Before anything else, load the ${PLUGIN_NAME}:hub skill with the skill tool and follow it. If another hub session already runs in this folder (oh-hub self prints one), this session is not the hub: say so and do not load the hub skill.`,
+            text: `This session is the owner's ${PLUGIN_NAME} hub (${hub}/.openhouse-hub). Before anything else, load the hub skill with the skill tool and follow it. If another hub session already runs in this folder (oh-hub self prints one), this session is not the hub: say so and do not load the hub skill.`,
           })
           return
         }
