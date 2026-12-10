@@ -47,7 +47,7 @@ by its install path (`opencode plugin list` shows it), for example `<installPath
 ## Install
 
 ```
-opencode plugin add github:Cleveland-RD/openhouse
+opencode plugin add github:nixonholley/openhouse
 ```
 
 Then open a session and check: `opencode plugin list` (the plugin's id and version show up).

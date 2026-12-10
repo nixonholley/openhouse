@@ -6,7 +6,7 @@ Only the latest release is supported. Update to it before reporting something yo
 
 ## Reporting a vulnerability
 
-Report it privately through GitHub: <https://github.com/Cleveland-RD/openhouse/security/advisories/new>. Please do not open a public issue for a security problem.
+Report it privately through GitHub: <https://github.com/nixonholley/openhouse/security/advisories/new>. Please do not open a public issue for a security problem.
 
 Include:
 
