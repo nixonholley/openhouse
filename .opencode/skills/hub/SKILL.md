@@ -21,8 +21,7 @@ each time. That is intended.
 ## The message channel
 
 opencode has no session-to-session message tool. The channel openhouse uses is the pane: to tell a session a line, type it into
-that session's own tmux pane with the same pattern `oh-hub` uses to type into panes (`tmux -S <socket> send-keys -t <pane> -l "<line>"`
-then `tmux -S <socket> send-keys -t <pane> Enter`). The socket and pane are in `oh-hub status --json` (`hub.socket`/`hub.pane` for the
+that session's own kitty window with the same pattern `oh-hub` uses to type into windows (`kitty @ --to <instance> send-text --match id:<pane> --stdin`, with the line and Enter piped in). The instance and pane are in `oh-hub status --json` (`hub.socket`/`hub.pane` for the
 hub itself; an orchestrator's own entry carries `socket`/`pane`). Never type into a pane that is not the openhouse session the status names.
 
 ## What you never do
@@ -32,7 +31,7 @@ hub itself; an orchestrator's own entry carries `socket`/`pane`). Never type int
 - Start, wake or message a session without the owner's yes for that one. Say how many sessions and why.
 - Answer for the owner, approve a plan, or soften what an orchestrator asked. You carry words; you do not decide.
 - Message a project's agents. You talk to project orchestrators only.
-- Type into a tmux pane. The only lines typed into a pane are the fixed ones `oh-hub` types, and the only key is the one
+- Type into a kitty window. The only lines typed into a pane are the fixed ones `oh-hub` types, and the only key is the one
   `oh-hub answer` sends for a dialog option the owner chose.
 
 ## 1. At every start, and after a /compact
@@ -42,7 +41,7 @@ hub itself; an orchestrator's own entry carries `socket`/`pane`). Never type int
    stop and tell the owner: this session started before the folder was the hub, so it has no hub screen and no guard
    off project files; exit it and start `opencode` here again. From then on every session started here is the hub: a
    the plugin's note tells every session started here that it is the hub and to open this skill, unless the owner turned
-   that off (`hub_auto_start`; then start it with `bin/oh-hub start`, which opens a tmux session named after the hub, `hub` unless `oh-hub name` chose another). If `oh-hub self` says the session has no name,
+   that off (`hub_auto_start`; then start it with `bin/oh-hub start`, which opens a kitty tab named after the hub, `hub` unless `oh-hub name` chose another). If `oh-hub self` says the session has no name,
    or that its name is not one word, tell the owner to start the hub with `oh-hub self --name <the hub's name>` once, so the
    record holds a name; until then show the status, but hand no task: nobody could reply.
    opencode has no session-rename command: a session is named by the owner's prompt, by `oh-hub self --name`, or by the session's own
@@ -52,8 +51,8 @@ hub itself; an orchestrator's own entry carries `socket`/`pane`). Never type int
 2. `oh-adhd`. When it prints a path, Read that file and follow it for every message to the owner.
    Then read your handoff, `.openhouse-hub/memory/hub-handoff.md` (its START HERE block is your prompt after a rotation); when it
    is missing, make it from the template `oh-resolve hub-handoff` prints.
-   When `oh-hub self` says this session is not in tmux, tell the owner once: start the hub with `the openhouse plugin's root/bin/oh-hub start`
-   (a tmux session named after the hub), or it cannot rotate itself.
+   When `oh-hub self` says this session is not in kitty, tell the owner once: start the hub with `the openhouse plugin's root/bin/oh-hub start`
+   (a kitty tab named after the hub), or it cannot rotate itself.
    When `hub.away` is set (`oh-hub status --json`), check the beat (section 5a, "The beat") every time you are awake.
 3. `oh-hub status` and `oh-hub tasks --open`.
 4. Greet the owner with one line per project: its orchestrator's state, its agents, its open tasks. Name anything that
@@ -114,7 +113,7 @@ names it `<new name>-orchestrator`. Ask the owner first.
      first line.
      Tell the owner which pane; once they have answered it there, run `oh-hub continue <project>` (or they press
      Continue on the screen). Never start another.
-   - **unknown**: say so, and ask the owner to look at the project's tmux window.
+   - **unknown**: say so, and ask the owner to look at the project's kitty window.
 
 `--mode` is the owner's local permission mode, the one openhouse's agents run in; `oh-hub` makes it stricter where a
 project's own `.openhouse/settings.json` says so; only while the owner is away does `auto` become `bypassPermissions` (`oh-hub away`). Start the hub in that mode too: sessions in different modes
@@ -168,7 +167,7 @@ An orchestrator's message starts with what it is: `TASK <id>: OH-CLARIFY`, `OH-P
   the second: the screen takes one press at a time, and you ask the owner afresh each time. An option that saves a permission rule ("always allow", "don't ask again", "switch to accept
   edits") is shown as it is, and labelled as saving a rule; the hub never picks it on its own. An option that needs the
   owner's own words ("Type something.", "Chat about this"), "Tab to amend", and a dialog whose options `oh-hub dialog`
-  could not read are not answered here: tell the owner which pane and answer it in that tmux window. If `oh-hub answer`
+  could not read are not answered here: tell the owner which pane and answer it in that kitty window. If `oh-hub answer`
   says the dialog changed, run `oh-hub dialog` again and show the owner the new one. A start stopped at its first dialog
   is answered the same way, then continued with `oh-hub continue <project>`. A multi-select or multi-question
   the owner dialog is untested: a digit may only toggle an option there, and `"dialog_gone":false` in the reply
@@ -267,7 +266,7 @@ the one rotation level for every session: finish what is in hand, update `.openh
 HERE block: who the owner is talking about, open tasks, the beat's job id, what waits on them; template: `oh-resolve
 hub-handoff`), and run `oh-hub rotate` as the last act of that turn. It returns at once; it waits until your pane is idle,
 checks it is still the pane and process `oh-hub self` recorded, types `/compact`, then your pickup line (`oh-resolve
-hub-pickup`), which sends you back to the handoff and to step 1. It needs the hub to run in tmux (`the openhouse plugin's root/bin/oh-hub start`); a refusal is
+hub-pickup`), which sends you back to the handoff and to step 1. It needs the hub to run in kitty (`the openhouse plugin's root/bin/oh-hub start`); a refusal is
 not an error to work round: tell the owner. Never rotate in the middle of a message to the owner.
 
 ## 6. The hub's screen

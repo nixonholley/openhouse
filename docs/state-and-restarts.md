@@ -27,7 +27,7 @@
 
 ## After a restart
 
-A restart of the machine or of tmux takes the team's panes with it. `oh-context --all` then marks each session
+A restart of the machine or of kitty takes the team's windows with it. `oh-context --all` then marks each session
 "(not running)", keeping its last level. The orchestrator registers itself again with `oh-spawn --self --agent
 orchestrator`, then runs `oh-spawn --respawn <agent>` for each agent so marked: the agent starts again from its own
 record (model, effort, permission mode, worktree and branch from `team.json`, role and rules from
@@ -36,11 +36,11 @@ orchestrator itself are never respawned. An agent recorded in bypass is refused 
 `--mode <a stricter mode>` (the owner's `permission_mode_local`). `--resume` brings the agent back in its own recorded
 conversation instead of from its handoff, when no live session already holds that conversation (`opencode session list`
 and the state db say so).
-A respawn uses the tmux server the agent was recorded on (`socket` in `team.json`), whatever server the caller's own `OH_TMUX_SOCKET` names. When the record holds no socket, the caller's server is used. When it holds a socket that is not an absolute path to an existing socket, it says so and uses the caller's server.
+A respawn uses the kitty instance the agent was recorded on (`socket` in `team.json`), whatever instance the caller's own `OH_KITTY_ADDRESS` names. When the record holds no socket, the caller's instance is used. When it holds an address that is not a `unix:` address of an existing instance, it says so and uses the caller's instance.
 
 An agent the orchestrator has ended for good is taken off the team with `oh-spawn --close <agent>`: its record leaves `team.json`, the pane
 registry and the manifest, so nothing lists it as "(not running)" again; its worktree, branch and handoff stay. It is refused while the
 agent's pane is live (end the agent first), for a record that proves nothing, for the orchestrator and for a name that is not on the team.
 
 With a hub, `oh-hub status` shows which orchestrators a restart stopped; `oh-hub wake <project>` (or the screen's Resume)
-resumes each one's own conversation in tmux and tells it to do the above.
+resumes each one's own conversation in kitty and tells it to do the above.

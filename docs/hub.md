@@ -42,9 +42,9 @@ One opencode session in the owner's work folder, the folder above every project,
 - **Starting it: `oh-hub start`** (bare, in a session, the plugin puts `bin/` on PATH, or by install path in a terminal:
   `<installPath>/bin/oh-hub start`, where `<installPath>` is the repository for a local checkout or the plugin's cache folder
   for a global install, `find ~/.cache/opencode -path '*openhouse/bin/oh-hub' | head -1`). It runs in the work folder:
-  it opens the hub in a tmux session named after it, running
+  it opens the hub in a kitty tab named after it, running
   `opencode` for the hub, and attaches; when that session already runs the hub it only attaches, and it never starts a
-  second one. Inside tmux it starts nothing and prints the lines to start the hub beside your session. At every start the
+  second one. Inside kitty it starts nothing and prints the lines to start the hub beside your session. At every start the
   hub records its own pane (`oh-hub self`), as an orchestrator does with `oh-spawn --self`. OpenCode has no flag to
   load a skill at launch: the hub's first message is the load instruction, read by the hub's own session when it starts
   (the plugin's context hook).
@@ -57,12 +57,12 @@ One opencode session in the owner's work folder, the folder above every project,
   its handoff, `.openhouse-hub/memory/hub-handoff.md`, and runs `oh-hub rotate`: it waits until its pane is idle, checks
   it is still the recorded pane and process, types `/compact`, then its pickup line. `oh-hub context` shows its level. The
   handoff template and the pickup line are `rules/hub-handoff.md` and `rules/hub-pickup.md`; a file of the same name
-  under `custom/` overrides them (see [Customise](customise.md)). A hub started outside tmux cannot rotate.
+  under `custom/` overrides them (see [Customise](customise.md)). A hub started outside kitty cannot rotate.
 - **Through the hub.** The orchestrator registers with `oh-spawn --self --hub <hub>`, so every pickup line, after each
   rotation too, says the owner talks through the hub. It sends its questions, plan, blockers and results there; the hub
   shows them word for word and carries the answer back. The ledger records each task's state; a plan, a question and a
   blocker wait on the owner. The message channel is the pane: opencode has no session-to-session message tool, so a line
-  is typed into the target session's own tmux pane.
+  is typed into the target session's own kitty window.
 - **Nothing stuck, nothing unseen.** A start that stops at a question on its screen is kept: once the owner answers it,
   `oh-hub continue` (or the screen's Continue) sends the line, and never while the start's own line is still on its way.
   A dialog waiting on any orchestrator's or agent's screen is shown to the owner.

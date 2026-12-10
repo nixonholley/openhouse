@@ -5,7 +5,7 @@
 . "$(dirname "$0")/lib.sh"
 . "$OH_REPO_ROOT/bin/oh-lib.sh"
 t_setup
-env -u OPENHOUSE_HOME tmux -S "$OH_TMUX_SOCKET" new-session -d -s keep 'sleep 600'
+t_keep_tab keep
 H="$T_TMP/work"; mkdir -p "$H"; H=$(cd "$H" && pwd -P)
 mk() { local d="$H/$1"; mkdir -p "$d"; git -C "$d" init -q -b main; git -C "$d" config user.email t@t; git -C "$d" config user.name t
        echo x > "$d/README"; git -C "$d" add README; git -C "$d" commit -qm init; }
@@ -93,8 +93,8 @@ echo role > "$T_TMP/impl.md"; echo rules > "$T_TMP/RULES.md"
 (cd "$H/back" && oh-spawn --agent impl --role "$T_TMP/impl.md" --rules "$T_TMP/RULES.md" --model sonnet --effort medium --mode auto --still 2 --max-wait 15 >/dev/null)
 S="$H/back/$T_STATE"
 # the orchestrator's pane is the owner's own (the keep session's), its opencode long gone
-kp=$(oh_tmux list-panes -t keep -F '#{pane_id}' | head -1); ki=$(oh_pane_identity "$OH_TMUX_SOCKET" "$kp")
-jq --arg k "$OH_TMUX_SOCKET" --arg kp "$kp" --arg p "${ki%%$'\t'*}" --arg s "${ki#*$'\t'}" '.agents += [{name:"orchestrator", pane:$kp, socket:$k, pane_pid:$p, pane_started:$s, opencode_pid:"99999", opencode_started:"Mon Jan  1 00:00:00 2001", name_full:"app-orchestrator"}]' \
+kp=$(t_first_window_in keep); ki=$(oh_pane_identity "$OH_KITTY_ADDRESS" "$kp")
+jq --arg k "$OH_KITTY_ADDRESS" --arg kp "$kp" --arg p "${ki%%$'\t'*}" --arg s "${ki#*$'\t'}" '.agents += [{name:"orchestrator", pane:$kp, socket:$k, pane_pid:$p, pane_started:$s, opencode_pid:"99999", opencode_started:"Mon Jan  1 00:00:00 2001", name_full:"app-orchestrator"}]' \
   "$S/team.json" > "$S/team.json.t" && mv "$S/team.json.t" "$S/team.json"
 mkdir -p "$S/team/orchestrator"; t_seed_session sess-1 "$H/back" app-orchestrator 97000 >/dev/null
 jq -nc --arg s sess-1 '{session_id:$s, source:"self"}' > "$S/team/orchestrator/session.json"
@@ -113,28 +113,26 @@ assert_contains "...and what is stopped" "$t" "stopped"
 hub wake two >/dev/null 2>&1; assert_status "wake with no orchestrator recorded" $? 2
 hub wake app --model opus >/dev/null 2>&1; assert_status "a resumed session keeps its own model" $? 64
 hub wake app --mode bypassPermissions >/dev/null 2>&1; assert_status "never in bypass" $? 4
-# O199: a window is opened only on the tmux server the hub runs on and with the home it registered with (hub.json socket and home); a call from
-# the default server or another home starts nothing, and never touches the default server (TMUX_TMPDIR points "default" at a scratch folder)
-cp "$P/hub.json" "$T_TMP/hub.json.keep"; nwin=$(oh_tmux list-windows -a | wc -l)
-mkdir -p "$T_TMP/deftmp"
-jq --arg s "$OH_TMUX_SOCKET" '.socket = $s' "$P/hub.json" > "$T_TMP/hub.json.n" && cp "$T_TMP/hub.json.n" "$P/hub.json"
-(cd "$H" && env -u OH_TMUX_SOCKET -u TMUX TMUX_TMPDIR="$T_TMP/deftmp" oh-hub wake app >/dev/null 2>"$T_TMP/o199.err"); assert_status "wake from the default server, the hub on another, is refused" $? 4
-assert_contains "...it names both servers" "$(cat "$T_TMP/o199.err")" "the hub runs on $OH_TMUX_SOCKET"
-assert_eq "...no window was opened" "$(oh_tmux list-windows -a | wc -l)" "$nwin"
+# O199: a window is opened only on the kitty instance the hub runs on and with the home it registered with (hub.json socket and home); a call from
+# the default instance or another home starts nothing, and never touches the default instance
+cp "$P/hub.json" "$T_TMP/hub.json.keep"; nwin=$(kitty @ --to "$OH_KITTY_ADDRESS" ls | jq '[.[].tabs[].windows[]] | length')
+jq --arg s "$OH_KITTY_ADDRESS" '.socket = $s' "$P/hub.json" > "$T_TMP/hub.json.n" && cp "$T_TMP/hub.json.n" "$P/hub.json"
+(cd "$H" && env -u OH_KITTY_ADDRESS -u KITTY_LISTEN_ON -u KITTY_WINDOW_ID oh-hub wake app >/dev/null 2>"$T_TMP/o199.err"); assert_status "wake from the default instance, the hub on another, is refused" $? 4
+assert_contains "...it names both instances" "$(cat "$T_TMP/o199.err")" "the hub runs on $OH_KITTY_ADDRESS"
+assert_eq "...no window was opened" "$(kitty @ --to "$OH_KITTY_ADDRESS" ls | jq '[.[].tabs[].windows[]] | length')" "$nwin"
 [ ! -e "$P/panes/app.json" ] && ok "...and no start was recorded" || bad "a pane record was made"
-[ ! -e "$T_TMP/deftmp/tmux-$(id -u)" ] && ok "...and the default server was not reached" || bad "the default server was started"
-jq '.socket = "/private/tmp/no-such-server"' "$P/hub.json" > "$T_TMP/hub.json.n" && cp "$T_TMP/hub.json.n" "$P/hub.json"
-hub wake app >/dev/null 2>&1; assert_status "wake from a server other than the one the hub records is refused" $? 4
-jq --arg s "$OH_TMUX_SOCKET" '.socket = $s | .home = "/nowhere/home"' "$P/hub.json" > "$T_TMP/hub.json.n" && cp "$T_TMP/hub.json.n" "$P/hub.json"
+jq '.socket = "unix:/private/tmp/no-such-server"' "$P/hub.json" > "$T_TMP/hub.json.n" && cp "$T_TMP/hub.json.n" "$P/hub.json"
+hub wake app >/dev/null 2>&1; assert_status "wake from an instance other than the one the hub records is refused" $? 4
+jq --arg s "$OH_KITTY_ADDRESS" '.socket = $s | .home = "/nowhere/home"' "$P/hub.json" > "$T_TMP/hub.json.n" && cp "$T_TMP/hub.json.n" "$P/hub.json"
 hub wake app >/dev/null 2>"$T_TMP/o199.err"; assert_status "wake with a home other than the hub's is refused" $? 4
 assert_contains "...it says which" "$(cat "$T_TMP/o199.err")" "registered with HOME=/nowhere/home"
-assert_eq "...no window was opened" "$(oh_tmux list-windows -a | wc -l)" "$nwin"
+assert_eq "...no window was opened" "$(kitty @ --to "$OH_KITTY_ADDRESS" ls | jq '[.[].tabs[].windows[]] | length')" "$nwin"
 cp "$T_TMP/hub.json.keep" "$P/hub.json"
 # the project's own settings make the owner's mode stricter on a wake too (oh-settings)
 echo '{"permission_mode":"plan"}' > "$S/settings.json"
 wp=$(hub wake app --mode auto --still 2 --max-wait 15 2>"$T_TMP/wake.err"); assert_status "wake" $? 0
 [ ! -s "$T_TMP/wake.err" ] && ok "...nothing on stderr" || bad "stderr: $(cat "$T_TMP/wake.err")"
-screen=$(oh_tmux capture-pane -p -J -S - -t "$wp")
+screen=$(t_screen "$wp")
 assert_contains "...its own conversation" "$screen" "ARGV: --session"
 assert_contains "...that session" "$screen" "ARGV: sess-1"
 # opencode has no --permission-mode or --name: the pickup line says who the orchestrator is
@@ -143,9 +141,9 @@ assert_contains "...under its name" "$screen" "You are app-orchestrator"
 assert_contains "...and told it works through the hub, which survives a rotation" "$screen" "--hub hub"
 assert_contains "...told to register again" "$screen" "oh-spawn --self --agent orchestrator"
 assert_contains "...and to report to the hub" "$screen" "send hub one line"
-assert_eq "...in the project's tmux session" "$(oh_tmux display-message -p -t "$wp" '#{session_name}')" "app"
+assert_eq "...in the project's kitty tab" "$(oh_window_tab "$OH_KITTY_ADDRESS" "$wp")" "app"
 assert_contains "...with the delete guard first in its PATH" "$screen" "PATH0=$OH_REPO_ROOT/bin/guard"
-assert_eq "...in its home" "$(oh_tmux display-message -p -t "$wp" '#{pane_current_path}')" "$H/back"
+assert_eq "...in its home" "$(oh_window_cwd "$OH_KITTY_ADDRESS" "$wp")" "$H/back"
 rm "$S/settings.json"
 hub wake app --still 2 --max-wait 15 >/dev/null 2>&1; assert_status "never woken twice while the first is coming up" $? 4
 assert_eq "...status says so" "$(hub status --json | jq -r '.projects[] | select(.name=="app") | .orchestrator.starting.pane')" "$wp"
@@ -155,21 +153,21 @@ jq --arg p "$cp_" --arg s "$(oh_lstart "$cp_")" '(.agents[] | select(.name=="orc
   "$S/team.json" > "$S/team.json.t" && mv "$S/team.json.t" "$S/team.json"
 assert_eq "a registered orchestrator runs" "$(hub status --json | jq -r '.projects[] | select(.name=="app") | .orchestrator.state')" "running"
 hub wake app >/dev/null 2>&1; assert_status "a running orchestrator is not woken" $? 4
-oh_tmux kill-pane -t "$wp"   # it has registered: the pane this hub started is no longer what stops a second start
+kitty @ --to "$OH_KITTY_ADDRESS" close-window --match "id:$wp" 2>/dev/null   # it has registered: the window this hub started is no longer what stops a second start
 
 # ---- start: a project with no orchestrator gets one, on a task ----
 t2=$(hub task two --text "Write the guide"); assert_eq "a task for the second project" "$(idof "$t2")" "two-1"
 hub start two app-2 >/dev/null 2>&1; assert_status "a task of another project" $? 4
 hub start two two-9 >/dev/null 2>&1; assert_status "a task nobody asked" $? 2
 sp=$(hub start two two-1 --still 2 --max-wait 15 2>"$T_TMP/start.err"); assert_status "start" $? 0
-screen=$(oh_tmux capture-pane -p -J -S - -t "$sp")
+screen=$(t_screen "$sp")
 assert_contains "...started on the task's file" "$screen" "GOT: /$T_PLUGIN:start Task two-1: read $P/tasks/two-1.md"
 assert_contains "...with the delete guard first in its PATH" "$screen" "PATH0=$OH_REPO_ROOT/bin/guard"
-assert_eq "...in its home" "$(oh_tmux display-message -p -t "$sp" '#{pane_current_path}')" "$H/solo"
+assert_eq "...in its home" "$(oh_window_cwd "$OH_KITTY_ADDRESS" "$sp")" "$H/solo"
 [ -d "$H/solo/$T_STATE/team/orchestrator" ] && ok "...its agent folder exists before the launch" || bad "no agent folder for the new orchestrator"
 assert_eq "the task is marked handed" "$(hub tasks --json | jq -r '.[] | select(.id=="two-1") | .state')" "handed"
 hub start two two-1 --still 2 --max-wait 15 >/dev/null 2>&1; assert_status "never started twice while the first is coming up" $? 4
-oh_tmux kill-pane -t "$sp"; sleep 0.5   # it died before registering (a restart, say): it no longer holds the project
+kitty @ --to "$OH_KITTY_ADDRESS" close-window --match "id:$sp" 2>/dev/null; sleep 0.5   # it died before registering (a restart, say): it no longer holds the project
 sp2=$(hub start two two-1 --still 2 --max-wait 15 2>/dev/null); assert_status "a start whose pane is gone can be made again" $? 0
 [ -n "$sp2" ] && [ "$sp2" != "$sp" ] && ok "...in a new pane" || bad "no new pane: '$sp2'"
 hub start app app-2 --still 2 --max-wait 15 >/dev/null 2>&1; assert_status "never started where an orchestrator is recorded" $? 4
@@ -226,10 +224,10 @@ assert_eq "...gone once it ends" "$(hub status tri --json | jq -r '.projects[0].
 # ---- a start stopped at a question: shown, kept, and continued once the owner answers ----
 # the project's own settings make the owner's mode stricter, never looser (oh-settings): the orchestrator gets the result
 mkdir -p "$H/tri/$T_STATE"; echo '{"permission_mode":"plan"}' > "$H/tri/$T_STATE/settings.json"
-oh_tmux set-environment -g OH_FAKE_OPENCODE dialoganswer
+printf 'dialoganswer' > "$OPENHOUSE_HOME/test-fake-mode"
 qp=$(hub start tri "$t3" --mode auto --still 2 --max-wait 30 2>"$T_TMP/q.err"); assert_status "a question stops the start" $? 5
 assert_contains "...and says how to go on" "$(cat "$T_TMP/q.err")" "oh-hub continue tri"
-oh_tmux set-environment -g -u OH_FAKE_OPENCODE
+rm -f "$OPENHOUSE_HOME/test-fake-mode"
 st=$(hub status tri --json | jq -c '.projects[0].orchestrator.starting')
 assert_eq "...status shows it waiting on the owner" "$(printf '%s' "$st" | jq -r '[.typed, .question] | map(tostring) | join(" ")')" "false true"
 qp=$(printf '%s' "$st" | jq -r .pane)
@@ -237,10 +235,10 @@ qp=$(printf '%s' "$st" | jq -r .pane)
 hub start tri "$t3" --still 2 --max-wait 15 >/dev/null 2>"$T_TMP/q2.err"; assert_status "...never started again" $? 4
 assert_contains "...it points at continue" "$(cat "$T_TMP/q2.err")" "oh-hub continue tri"
 hub continue tri --still 2 --max-wait 15 >/dev/null 2>&1; assert_status "continue while the question is still there" $? 5
-oh_tmux send-keys -t "$qp" 1 Enter; sleep 0.5   # the owner answers it
+oh_send_keys "$qp" "$OH_KITTY_ADDRESS" 1 Enter; sleep 0.5   # the owner answers it
 cp2=$(hub continue tri --still 2 --max-wait 15 2>"$T_TMP/c.err"); assert_status "continue" $? 0
 assert_eq "...in the same pane" "$cp2" "$qp"
-assert_contains "...the start's line is typed" "$(oh_tmux capture-pane -p -J -S - -t "$qp")" "GOT: /$T_PLUGIN:start Task $t3: read $P/tasks/$t3.md"
+assert_contains "...the start's line is typed" "$(t_screen "$qp")" "GOT: /$T_PLUGIN:start Task $t3: read $P/tasks/$t3.md"
 assert_eq "...the task is handed" "$(hub tasks --json | jq -r --arg i "$t3" '.[] | select(.id==$i) | .state')" "handed"
 hub continue tri --still 2 --max-wait 15 >/dev/null 2>&1; assert_status "nothing left to continue" $? 4
 hub continue app >/dev/null 2>&1; assert_status "continue where this hub started nothing" $? 2
@@ -260,16 +258,17 @@ hub continue five --still 1 --max-wait 5 >/dev/null 2>"$T_TMP/c5.err"; assert_st
 wait "$fs"
 assert_contains "the start itself finished" "$(cat "$T_TMP/five.out")" "rc=0"
 fp=$(head -1 "$T_TMP/five.out")
-assert_eq "...its line typed once" "$(oh_tmux capture-pane -p -J -S - -t "$fp" | grep -c "GOT: /$T_PLUGIN:start Task $t5")" "1"
+assert_eq "...its line typed once" "$(t_screen "$fp" | grep -c "GOT: /$T_PLUGIN:start Task $t5")" "1"
 assert_eq "...and handed once" "$(jq -r --arg i "$t5" 'select(.id == $i and .event == "handed") | .id' "$P/tasks.jsonl" | grep -c .)" "1"
 
 # ---- run: the two owner-only skills, typed into a running orchestrator's own pane (on the server it is recorded on) ----
 mk ru; hub add ru --home ru >/dev/null; RU="$H/ru/$T_STATE"; mkdir -p "$RU"
-SB="$T_TMP/b.sock"   # a second tmux server: a registered orchestrator's pane is not always on openhouse's own
-ru_pane() {  # ru_pane <fake opencode mode> [capture to draw]: a fresh pane on that server, recorded as ru's orchestrator (a stand-in process for its opencode)
-  tmux -S "$SB" kill-server 2>/dev/null; sleep 0.3
-  RUPANE=$(env -u OPENHOUSE_HOME tmux -S "$SB" new-session -d -x 200 -y 56 -P -F '#{pane_id}' -s rub -c "$H/ru" -e "OH_FAKE_OPENCODE=$1" -e "OH_FAKE_DIALOG=${2:-}" 'exec opencode') || return 1
-  t_track "$(tmux -S "$SB" display -p '#{pid}')"
+SB="unix:$T_TMP/b.sock"   # a second kitty instance: a registered orchestrator's window is not always on openhouse's own
+ru_pane() {  # ru_pane <fake opencode mode> [capture to draw]: a fresh window on that instance, recorded as ru's orchestrator (a stand-in process for its opencode)
+  pkill -f 'listen-on unix:'"$T_TMP/b.sock" 2>/dev/null; sleep 0.3
+  env -u OPENHOUSE_HOME kitty --detach --start-as=hidden --listen-on unix:"$T_TMP/b.sock" >/dev/null 2>&1
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do kitty @ --to "$SB" ls >/dev/null 2>&1 && break; sleep 0.5; done
+  RUPANE=$(kitty @ --to "$SB" launch --type tab --tab-title rub --title rub --cwd "$H/ru" --env OH_FAKE_OPENCODE="$1" --env OH_FAKE_DIALOG="${2:-}" -- bash -c 'exec opencode') || return 1
   ( exec -a opencode sleep 300 ) >/dev/null 2>&1 & RUOPENCODE=$!; disown "$RUOPENCODE"; t_track "$RUOPENCODE"; sleep 0.3
   local i; i=$(oh_pane_identity "$SB" "$RUPANE")
   jq -nc --arg k "$SB" --arg p "$RUPANE" --arg pp "${i%%$'\t'*}" --arg ps "${i#*$'\t'}" --arg c "$RUOPENCODE" --arg cs "$(oh_lstart "$RUOPENCODE")" \
@@ -277,7 +276,7 @@ ru_pane() {  # ru_pane <fake opencode mode> [capture to draw]: a fresh pane on t
   mkdir -p "$RU/team/orchestrator"; t_seed_session sess-ru "$H/ru" ru-orchestrator 0 >/dev/null
   jq -nc --arg s sess-ru '{session_id:$s, source:"self"}' > "$RU/team/orchestrator/session.json"
 }
-rscreen() { tmux -S "$SB" capture-pane -p -J -S - -t "$RUPANE"; }
+rscreen() { kitty @ --to "$SB" get-text --ansi --extent all --match "id:$RUPANE" 2>/dev/null | oh_pane_clean; }
 r1=$(idof "$(hub task ru --text "Work the queue")")
 hub run ru bogus "$r1" >/dev/null 2>&1; assert_status "run: only the two owner-only skills" $? 64
 hub run ru start "$r1" >/dev/null 2>&1; assert_status "...start is not one" $? 64
@@ -324,7 +323,7 @@ hub run ru overnight "$r2" --still 2 --max-wait 30 >/dev/null 2>"$T_TMP/r.err"; 
 assert_contains "...it says how to go on" "$(cat "$T_TMP/r.err")" "oh-hub continue ru"
 assert_eq "...nothing was typed" "$(rscreen | grep -c 'GOT:')" "0"
 assert_eq "...nothing was logged" "$(hub tasks --json | jq -r --arg i "$r2" '.[] | select(.id==$i) | .state')" "asked"
-tmux -S "$SB" send-keys -t "$RUPANE" 1 Enter; sleep 0.5   # the owner answers it
+oh_send_keys "$RUPANE" "$SB" 1 Enter; sleep 0.5   # the owner answers it
 hub continue ru --still 2 --max-wait 15 >/dev/null 2>"$T_TMP/r.err"; assert_status "continue" $? 0
 assert_eq "...the line is typed once" "$(rscreen | grep -c "GOT: /$T_PLUGIN:overnight Task $r2")" "1"
 assert_eq "...and logged" "$(hub tasks --json | jq -r --arg i "$r2" '.[] | select(.id==$i) | .state')" "overnight"
@@ -339,13 +338,13 @@ assert_contains "...the first finished" "$(cat "$T_TMP/run3.out")" "rc=0"
 assert_eq "...its line typed once" "$(rscreen | grep -c "GOT: /$T_PLUGIN:overnight Task $r3")" "1"
 r4=$(idof "$(hub task ru --text "Fourth")"); hub log "$r4" done >/dev/null
 hub run ru overnight "$r4" --still 2 --max-wait 10 >/dev/null 2>&1; assert_status "a closed task" $? 4
-tmux -S "$SB" kill-server 2>/dev/null
+pkill -f 'listen-on unix:'"$T_TMP/b.sock" 2>/dev/null
 
 # ---- start --overnight: a project with no orchestrator starts on the overnight line ----
 mk ov; hub add ov --home ov >/dev/null; to=$(idof "$(hub task ov --text "Run the night")")
 op=$(hub start ov "$to" --overnight --still 2 --max-wait 15 2>/dev/null); assert_status "start --overnight" $? 0
-assert_contains "...its first line is the overnight line" "$(oh_tmux capture-pane -p -J -S - -t "$op")" "GOT: /$T_PLUGIN:overnight Task $to: read $P/tasks/$to.md. It came from the owner through hub."
-case "$(oh_tmux capture-pane -p -J -S - -t "$op")" in *"/$T_PLUGIN:start"*) bad "an overnight start also typed the start line" ;; *) ok "...not the start line" ;; esac
+assert_contains "...its first line is the overnight line" "$(t_screen "$op")" "GOT: /$T_PLUGIN:overnight Task $to: read $P/tasks/$to.md. It came from the owner through hub."
+case "$(t_screen "$op")" in *"/$T_PLUGIN:start"*) bad "an overnight start also typed the start line" ;; *) ok "...not the start line" ;; esac
 assert_eq "...the task is handed" "$(hub tasks --json | jq -r --arg i "$to" '.[] | select(.id==$i) | .state')" "handed"
 
 # ---- dialog and answer: a dialog on a session's screen is read, and answered with the one key the owner chose ----
@@ -412,7 +411,7 @@ hub answer ru --choice 1 --seen "$(jj "$(hub dialog ru)" .fingerprint)" >/dev/nu
 assert_eq "...one Up, then Enter" "$(seq_of)" "KEY: UP KEY: ENTER "
 # a dialog on an agent's screen: the same, on that agent's pane
 ru_pane idle
-APANE=$(env -u OPENHOUSE_HOME tmux -S "$SB" new-window -d -P -F '#{pane_id}' -t rub: -n impl -e "OH_FAKE_OPENCODE=dialogfile" -e "OH_FAKE_DIALOG=$FX/03-bash-permission.ansi" 'exec opencode')
+APANE=$(kitty @ --to "$SB" launch --match "title:rub" --title impl --cwd "$H/ru" --env OH_FAKE_OPENCODE=dialogfile --env OH_FAKE_DIALOG=$FX/03-bash-permission.ansi -- bash -c 'exec opencode')
 ai=$(oh_pane_identity "$SB" "$APANE")
 jq --arg k "$SB" --arg p "$APANE" --arg pp "${ai%%$'\t'*}" --arg ps "${ai#*$'\t'}" '.agents += [{name:"impl", pane:$p, socket:$k, pane_pid:$pp, pane_started:$ps}]' "$RU/team.json" > "$RU/team.json.t" && mv "$RU/team.json.t" "$RU/team.json"
 sleep 1
@@ -420,9 +419,9 @@ hub dialog ru >/dev/null 2>&1; assert_status "an orchestrator with no dialog" $?
 adj=$(hub dialog ru impl); assert_status "an agent's dialog" $? 0
 assert_eq "...its session and pane" "$(jj "$adj" '[.session, .pane] | join(" ")')" "impl $APANE"
 hub answer ru impl --choice 1 --seen "$(jj "$adj" .fingerprint)" >/dev/null 2>&1; assert_status "answered on the agent's pane" $? 0
-assert_eq "...its digit arrived there" "$(tmux -S "$SB" capture-pane -p -J -S - -t "$APANE" | grep -c '^KEY: 1$')" "1"
+assert_eq "...its digit arrived there" "$(kitty @ --to "$SB" get-text --ansi --extent all --match "id:$APANE" 2>/dev/null | oh_pane_clean | grep -c '^KEY: 1$')" "1"
 assert_eq "...and not on the orchestrator's" "$(nkeys)" "0"
-tmux -S "$SB" kill-server 2>/dev/null
+pkill -f 'listen-on unix:'"$T_TMP/b.sock" 2>/dev/null
 
 # the hub is not locked while answer waits to see the dialog go away
 ru_pane dialog; sleep 1
@@ -432,7 +431,7 @@ t0=$(date +%s); hub log "$r1" note --note "while answer waits" >/dev/null 2>&1; 
 assert_status "a log while answer waits for the dialog to go away" "$lrc" 0
 [ $((t1 - t0)) -le 2 ] && ok "...is not held up by the wait" || bad "the log waited $((t1 - t0)) s for the lock"
 wait "$sa"; assert_eq "...and the answer reports the dialog is still there" "$(jq -r .dialog_gone "$T_TMP/slow.out")" "false"
-tmux -S "$SB" kill-server 2>/dev/null
+pkill -f 'listen-on unix:'"$T_TMP/b.sock" 2>/dev/null
 # ---- the hub names its own session: opencode's record of it, and a name no other session has ----
 mine=$(live "Read the docs" "$H"); read -r mine_pid mine_sid <<< "$mine"
 n=$(hub naming --session "$mine_sid"); assert_status "naming" $? 0
@@ -445,9 +444,9 @@ hub naming --session 'x;y' >/dev/null 2>&1; assert_status "...a session id it wi
 kill "$mine_pid" 2>/dev/null; sqlite3 "$OPENCODE_STATE_DIR/opencode.db" "update session_v2 set time_busy=0 where id='$mine_sid'" 2>/dev/null
 
 # ---- a question in an agent's window is shown, since nobody watches it ----
-oh_tmux set-environment -g OH_FAKE_OPENCODE dialog
+printf 'dialog' > "$OPENHOUSE_HOME/test-fake-mode"
 (cd "$H/back" && oh-spawn --agent dlg --role "$T_TMP/impl.md" --rules "$T_TMP/RULES.md" --model sonnet --effort medium --mode auto --still 2 --max-wait 6 >/dev/null 2>&1)
-oh_tmux set-environment -g -u OH_FAKE_OPENCODE
+rm -f "$OPENHOUSE_HOME/test-fake-mode"
 s=$(hub status app --json)
 assert_eq "an agent with a question on its screen" "$(printf '%s' "$s" | jq -r '.projects[0].agents[] | select(.name=="dlg") | .question')" "true"
 assert_eq "...one without has none" "$(printf '%s' "$s" | jq -r '.projects[0].agents[] | select(.name=="impl") | .question')" "false"

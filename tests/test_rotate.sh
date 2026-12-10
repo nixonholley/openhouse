@@ -3,10 +3,10 @@
 . "$OH_REPO_ROOT/bin/oh-lib.sh"
 t_setup
 r=$(t_repo proj); cd "$r" || exit 2; echo role > "$T_TMP/impl.md"; echo rules > "$T_TMP/RULES.md"
-env -u OPENHOUSE_HOME tmux -S "$OH_TMUX_SOCKET" new-session -d -s keep 'sleep 600'
+t_keep_tab keep
 spawn() { oh-spawn --agent "$1" --role "$T_TMP/impl.md" --rules "$T_TMP/RULES.md" --model sonnet --effort medium --mode auto --still 2 --max-wait 6 >/dev/null 2>&1; }
 paneof() { jq -r --arg a "$1" '.agents[]|select(.name==$a).pane' $T_STATE/team.json; }
-screen() { oh_tmux capture-pane -p -J -S - -t "$(paneof "$1")"; }
+screen() { t_screen "$(paneof "$1")"; }
 log() { cat $T_STATE/rotate.log 2>/dev/null; }
 
 spawn impl
@@ -29,27 +29,31 @@ oh-rotate nobody 2>/dev/null; assert_status "an unknown agent" $? 2
 oh-rotate 2>/dev/null; assert_status "usage" $? 64
 
 # a /clear the UI leaves on the input line is cleared and typed again, once
-oh_tmux set-environment -g OH_FAKE_OPENCODE retryclear; spawn retry; oh_tmux set-environment -g -u OH_FAKE_OPENCODE
+printf 'retryclear' > "$OPENHOUSE_HOME/test-fake-mode"; spawn retry; rm -f "$OPENHOUSE_HOME/test-fake-mode"
 oh-rotate retry --still 2 --settle 1 --max 20 >/dev/null; assert_status "a stuck /clear is retried" $? 0
 assert_contains "...and cleared in the end" "$(screen retry)" "CLEARED"
 assert_contains "...and the pickup line followed" "$(screen retry)" "GOT: You are proj-retry"
 
 # only on idle: a busy pane and a dialog are never typed into
-oh_tmux set-environment -g OH_FAKE_OPENCODE busy; spawn busy; oh_tmux set-environment -g -u OH_FAKE_OPENCODE
+printf 'busy' > "$OPENHOUSE_HOME/test-fake-mode"; spawn busy; rm -f "$OPENHOUSE_HOME/test-fake-mode"
 n=$(log | wc -l | tr -d ' ')
 oh-rotate busy --still 2 --max 5 --settle 1 >/dev/null 2>&1; assert_status "a pane that never goes idle exits 1" $? 1
 assert_not() { case "$2" in *"$3"*) bad "$1" ;; *) ok "$1" ;; esac; }
 assert_not "nothing was sent to the busy pane" "$(screen busy)" "/compact"
 assert_contains "the refusal is logged" "$(log | tail -1)" "not-idle busy"
-oh_tmux set-environment -g OH_FAKE_OPENCODE dialog; spawn dlg; oh_tmux set-environment -g -u OH_FAKE_OPENCODE
+printf 'dialog' > "$OPENHOUSE_HOME/test-fake-mode"; spawn dlg; rm -f "$OPENHOUSE_HOME/test-fake-mode"
 oh-rotate dlg --still 2 --max 5 --settle 1 >/dev/null 2>&1; assert_status "a dialog exits 5" $? 5
 assert_not "nothing was typed into the dialog" "$(screen dlg)" "/compact"
 assert_contains "the dialog is logged" "$(log | tail -1)" "dialog dlg"
 
 # a pane that clears but never goes idle again is not sent the pickup line
-oh_tmux set-environment -g OH_FAKE_OPENCODE clearbusy; spawn cb; oh_tmux set-environment -g -u OH_FAKE_OPENCODE
+printf 'clearbusy' > "$OPENHOUSE_HOME/test-fake-mode"; spawn cb; rm -f "$OPENHOUSE_HOME/test-fake-mode"
 oh-rotate cb --still 2 --max 5 --settle 1 >/dev/null 2>&1; assert_status "cleared but never idle exits 1" $? 1
-assert_not "no pickup line after a clear that never settled" "$(screen cb | sed -n '/CLEARED/,$p')" "You are proj-cb"
+screencb2=$(screen cb)
+# the line that holds the last CLEARED is excluded: in kitty a clear-screen-and-home splices the previous line into it
+last_n=$(printf '%s\n' "$screencb2" | grep -n 'CLEARED' | tail -1 | cut -d: -f1)
+after_clear=$(printf '%s\n' "$screencb2" | tail -n "$(( $(printf '%s\n' "$screencb2" | wc -l) - last_n ))")
+assert_not "no pickup line after a clear that never settled" "$after_clear" "GOT: You are proj-cb"
 assert_contains "it is logged" "$(log | tail -1)" "cleared-but-not-idle cb"
 
 # only into the pane and process that were recorded: a recycled pane id, an older record and a dead opencode get nothing typed
@@ -85,22 +89,22 @@ spawn mid; mpane=$(paneof mid)
 ( oh-rotate mid --still 4 --settle 1 --max 30 >/dev/null 2>&1; echo $? > "$T_TMP/mid.rc" ) & midjob=$!
 sleep 1; setteam mid '.pane_pid = "1"'; wait "$midjob"
 assert_eq "an identity that changed during the wait exits 6" "$(cat "$T_TMP/mid.rc")" "6"
-assert_eq "...and nothing was typed" "$(oh_tmux capture-pane -p -J -S - -t "$mpane" | grep -c CLEARED)" "0"
+assert_eq "...and nothing was typed" "$(t_screen "$mpane" | grep -c CLEARED)" "0"
 assert_contains "...and it is logged" "$(log | tail -1)" "identity mid"
 
 # ...also between the clear and its pickup line, and before the retried /clear
-oh_tmux set-environment -g OH_FAKE_OPENCODE idle; spawn mid2; oh_tmux set-environment -g -u OH_FAKE_OPENCODE; m2=$(paneof mid2)
+printf 'idle' > "$OPENHOUSE_HOME/test-fake-mode"; spawn mid2; rm -f "$OPENHOUSE_HOME/test-fake-mode"; m2=$(paneof mid2)
 ( oh-rotate mid2 --still 2 --settle 5 --max 30 >/dev/null 2>&1; echo $? > "$T_TMP/mid2.rc" ) & job=$!
-t=0; until oh_tmux capture-pane -p -J -S - -t "$m2" | grep -q CLEARED || [ $t -ge 100 ]; do sleep 0.2; t=$((t + 1)); done
+t=0; until t_screen "$m2" | grep -q CLEARED || [ $t -ge 100 ]; do sleep 0.2; t=$((t + 1)); done
 setteam mid2 '.pane_pid = "1"'; wait "$job"
 assert_eq "an identity that changed after the clear exits 6" "$(cat "$T_TMP/mid2.rc")" "6"
-assert_not "...and the pickup line was not typed after the clear" "$(oh_tmux capture-pane -p -J -S - -t "$m2" | sed -n '/^CLEARED/,$p')" "GOT: You are"
-oh_tmux set-environment -g OH_FAKE_OPENCODE retryclear; spawn mid3; oh_tmux set-environment -g -u OH_FAKE_OPENCODE; m3=$(paneof mid3)
+assert_not "...and the pickup line was not typed after the clear" "$(t_screen "$m2" | sed -n '/^CLEARED/,$p')" "GOT: You are"
+printf 'retryclear' > "$OPENHOUSE_HOME/test-fake-mode"; spawn mid3; rm -f "$OPENHOUSE_HOME/test-fake-mode"; m3=$(paneof mid3)
 ( oh-rotate mid3 --still 2 --settle 5 --max 30 >/dev/null 2>&1; echo $? > "$T_TMP/mid3.rc" ) & job=$!
-t=0; until oh_tmux capture-pane -p -J -S - -t "$m3" | grep -q '❯.*/compact' || [ $t -ge 100 ]; do sleep 0.2; t=$((t + 1)); done
+t=0; until t_screen "$m3" | grep -q '❯.*/compact' || [ $t -ge 100 ]; do sleep 0.2; t=$((t + 1)); done
 setteam mid3 '.pane_pid = "1"'; wait "$job"
 assert_eq "an identity that changed before the retried /clear exits 6" "$(cat "$T_TMP/mid3.rc")" "6"
-assert_eq "...and no second /clear was typed" "$(oh_tmux capture-pane -p -J -S - -t "$m3" | grep -c CLEARED)" "0"
+assert_eq "...and no second /clear was typed" "$(t_screen "$m3" | grep -c CLEARED)" "0"
 
 # a tracked .openhouse is refused
 echo x > $T_STATE/leak; git add -f $T_STATE/leak

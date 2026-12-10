@@ -103,7 +103,7 @@ check)
   say "plugin: ${ver:-not installed}"
   [ -n "$ver" ] || flag "$pname is not installed on $host"
   [ -z "$ver" ] || [ "$ver" = "$want" ] || flag "the plugin there is $ver, here it is $want: update it there"
-  for t in jq tmux git; do rrun sh -c 'command -v "$1" >/dev/null' sh "$t" || flag "$t is missing on $host"; done
+  for t in jq kitty git; do rrun sh -c 'command -v "$1" >/dev/null' sh "$t" || flag "$t is missing on $host"; done
   if abs_ok "$ip"; then
     mkdir -p "$STATE/remote"
     jq -n --arg h "$host" --arg p "$ip" --arg v "$ver" --arg c "$cv" --argjson g "$gb" --arg at "$(oh_now)" \
@@ -250,7 +250,7 @@ secret)
 # The remote's own oh-spawn, by the install path `check` recorded, in the mode the caller resolved. Never bypassPermissions: the plan
 # keeps bypass to away mode, where the owner's delegate file and marker decide, and the remote oh-spawn refuses it too. The role and
 # rules are the remote copies, under the remote root (send them with `files`). The model's [ ] would be a glob in some shells: every
-# argument goes through printf %q, and the whole is run by the remote's login shell with a PATH that has tmux and node in front.
+# argument goes through printf %q, and the whole is run by the remote's login shell with a PATH that has kitty and node in front.
 start-agent)
   [ $# -ge 2 ] || oh_die 64 "$USAGE"
   rroot="$1"; agent="$2"; shift 2
@@ -285,12 +285,6 @@ start-agent)
   [ "$rc" -ne 255 ] || unreachable
   printf '%s\n' "$out" | clean
   [ "$rc" -eq 0 ] || exit "$rc"
-  # a start that dies later should show its error, not vanish with its window
-  pane=$(printf '%s\n' "$out" | grep -E '^%[0-9]+$' | tail -1)
-  if [ -n "$pane" ]; then
-    so="set-option -w -t $(printf '%q' "$pane") remain-on-exit on"   # an if, not ${VAR:+-S "$VAR"}: zsh keeps that as one word
-    inner="export PATH=\$PATH:$RPATH; if [ -n \"\$OH_TMUX_SOCKET\" ]; then tmux -S \"\$OH_TMUX_SOCKET\" $so; else tmux $so; fi"
-    oh_ssh "\"\$SHELL\" -c $(printf '%q' "$inner")" >/dev/null 2>&1 || echo "oh-remote-sync: could not set remain-on-exit for $pane on $host: a start that dies will close its window" >&2
-  fi
+  # a start that dies later closes its window (there is no post-launch hold on kitty); the output above carries the error
   exit 0 ;;
 esac

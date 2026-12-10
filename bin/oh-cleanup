@@ -101,23 +101,22 @@ do_process() {
   drop "$id"; say removed process "$pid" "$by" "$how"
 }
 
-do_tmux() {
-  local id="$1" socket="$2" pane="$3" ppid="$4" pstarted="$5" by="$6" own
-  [ "$mode" = finish ] || { say kept tmux "$pane" "$by" "--finish kills it"; return; }
+do_kitty() {
+  local id="$1" socket="$2" pane="$3" ppid="$4" pstarted="$5" by="$6"
+  [ "$mode" = finish ] || { say kept kitty "$pane" "$by" "--finish kills it"; return; }
   oh_pane_is "$socket" "$pane" "$ppid" "$pstarted"
   case $? in
-    2) drop "$id"; say removed tmux "$pane" "$by" "pane already gone"; return ;;
-    1) say skipped tmux "$pane" "$by" "pane is not the one recorded"; return ;;
+    2) drop "$id"; say removed kitty "$pane" "$by" "pane already gone"; return ;;
+    1) say skipped kitty "$pane" "$by" "pane is not the one recorded"; return ;;
   esac
-  if [ -n "${TMUX:-}" ] && [ "${TMUX_PANE:-}" = "$pane" ]; then
-    own="${TMUX%%,*}"; own="$(cd "$(dirname "$own")" 2>/dev/null && pwd -P)/$(basename "$own")"
-    [ "$own" = "$socket" ] && { say skipped tmux "$pane" "$by" "the caller's own pane"; return; }
+  if [ -n "${KITTY_WINDOW_ID:-}" ] && [ "$KITTY_WINDOW_ID" = "$pane" ] && [ "${OH_KITTY_ADDRESS:-${KITTY_LISTEN_ON:-}}" = "$socket" ]; then
+    { say skipped kitty "$pane" "$by" "the caller's own pane"; return; }
   fi
   if [ "$dry" = 0 ]; then
-    tmux -S "$socket" kill-pane -t "$pane" 2>/dev/null || { say skipped tmux "$pane" "$by" "kill-pane failed"; return; }
+    oh_kitty_on "$socket" close-window --match "id:$pane" 2>/dev/null || { say skipped kitty "$pane" "$by" "close-window failed"; return; }
     rm -f "$(oh_registry_dir)/$(oh_pane_key "$socket" "$pane").json"
   fi
-  drop "$id"; say removed tmux "$pane" "$by" "killed"
+  drop "$id"; say removed kitty "$pane" "$by" "killed"
 }
 
 do_worktree() {
@@ -153,7 +152,7 @@ while IFS= read -r e <&3; do   # fd 3, so nothing an entry runs can read the lis
   case "$kind" in
     file|dir) do_path "$id" "$kind" "$(g path)" "$by" ;;
     process)  do_process "$id" "$(g pid)" "$(g started)" "$(g command)" "$(g pgid)" "$by" ;;
-    tmux)     do_tmux "$id" "$(g socket)" "$(g pane)" "$(g pane_pid)" "$(g pane_started)" "$by" ;;
+    kitty)    do_kitty "$id" "$(g socket)" "$(g pane)" "$(g pane_pid)" "$(g pane_started)" "$by" ;;
     worktree) do_worktree "$id" "$(g path)" "$(g base)" "$by" ;;
     remote)   say kept remote "$(g host):$(g path)" "$by" "remote cleanup arrives with oh-remote-sync" ;;
     *)        say skipped "${kind:-?}" "$id" "$by" "unknown kind" ;;

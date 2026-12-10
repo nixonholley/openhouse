@@ -73,7 +73,7 @@ mk2 "hosts=night.example.org,ops@10.0.0.7,a_b-c" "allow="; oh_delegate_read "$F"
 assert_eq "...still prints hub, time and mcp (three columns)" "$(cat "$T_TMP/dg.out")" "$(printf '/work\t%s\t' "$((NOW + 3600))")"
 assert_eq "...OH_DR_HOSTS holds the hosts" "$OH_DR_HOSTS" "night.example.org,ops@10.0.0.7,a_b-c"
 mkf; oh_delegate_read "$F" "$ME" "$NOW" >/dev/null; assert_eq "a v1 file has no hosts" "$OH_DR_HOSTS" ""
-for w in scp rsync sftp scp,sftp,rsync claude tmux oh-push oh-remote-sync vercel netlify ssh bash zzz SCP "scp rsync"; do
+for w in scp rsync sftp scp,sftp,rsync claude kitty oh-push oh-remote-sync vercel netlify ssh bash zzz SCP "scp rsync"; do
   mk2 "hosts=" "allow=$w"; ok_ && bad "allow=$w is valid" || assert_contains "allow=$w makes the file invalid: reserved" "$OH_DELEGATE_WHY" "allow= is reserved; no command is allowable in this version"
 done
 mk2 "hosts=" "allow=scp,claude"; ok_ && bad "one forbidden word among good ones is valid" || ok "one forbidden word among good ones makes the file invalid"

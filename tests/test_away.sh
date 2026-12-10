@@ -7,7 +7,7 @@
 . "$OH_REPO_ROOT/bin/oh-lib.sh"
 t_setup
 export OH_SUDO_LOG="$T_TMP/sudo.log"; : > "$OH_SUDO_LOG"
-env -u OPENHOUSE_HOME tmux -S "$OH_TMUX_SOCKET" new-session -d -s keep 'sleep 600'
+t_keep_tab keep
 H="$T_TMP/work"; mkdir -p "$H"; H=$(cd "$H" && pwd -P); P="$H/$T_HUB"
 mk() { local d="$H/$1"; mkdir -p "$d"; git -C "$d" init -q -b main; git -C "$d" config user.email t@t; git -C "$d" config user.name t
        echo x > "$d/README"; git -C "$d" add README; git -C "$d" commit -qm init; }
@@ -33,7 +33,7 @@ mkcl() {  # mkcl <bin dir> [noself]: a stand-in for the hub's opencode: it recor
 }
 mkcl_node() {  # mkcl_node <bin dir>: the same stand-in as a node script named opencode, which ps -E can show the environment of
   local d; d=$(mktemp -d "$T_TMP/cln.XXXXXX") || return 1
-  local e; e=$(jq -nc --arg PATH "$PATH" --arg HOME "$HOME" --arg OPENHOUSE_HOME "$OPENHOUSE_HOME" --arg OH_TMUX_SOCKET "$OH_TMUX_SOCKET" --arg OPENCODE_CONFIG_DIR "$OPENCODE_CONFIG_DIR" '$ARGS.named')
+  local e; e=$(jq -nc --arg PATH "$PATH" --arg HOME "$HOME" --arg OPENHOUSE_HOME "$OPENHOUSE_HOME" --arg OH_KITTY_ADDRESS "$OH_KITTY_ADDRESS" --arg OPENCODE_CONFIG_DIR "$OPENCODE_CONFIG_DIR" '$ARGS.named')
   printf 'const { spawnSync } = require("child_process")\nconst env = Object.assign({}, %s, process.env)\nspawnSync(%s, ["self", "--name", "hub"], { cwd: %s, stdio: "ignore", env })\nconst r = spawnSync(%s, process.argv.slice(2), { cwd: %s, stdio: "inherit", env })\nprocess.exit(r.status === null ? 1 : r.status)\n' "$e" "\"$1/oh-hub\"" "\"$H\"" "\"$1/oh-hub\"" "\"$H\"" > "$d/opencode"; printf '%s\n' "$d/opencode"
 }
 CLP=$(mkcl "$OH_REPO_ROOT/bin"); CLD=$(mkcl "$DB")
@@ -75,16 +75,16 @@ assert_contains "...the content names this hub" "$out" "hub=$H"
 assert_contains "...and its MCP list (empty here) as the fourth line" "$out" "mcp= hosts= allow= tools= peers= hook=on | sudo tee"
 until_epoch=$(printf '%s\n' "$out" | sed -n 's/.*until=\([0-9]*\).*/\1/p' | head -1)
 [ "$until_epoch" -ge $((NOW + 7190)) ] && [ "$until_epoch" -le $((NOW + 7500)) ] && ok "...and the time asked for" || bad "until=$until_epoch is not about +2h"
-assert_contains "...the hub's start line is a tmux line, marked and in bypass" "$out" "tmux -S $OH_TMUX_SOCKET new-session -s hub -c $H -e OH_AWAY_BYPASS=1 -e OH_PROJECT=$H -e OH_AWAY_HUB=$H -e OH_AWAY_MCP_ALLOW='' opencode --auto"
-assert_contains "...with the hub's own project and hub folders for the away hook" "$out" "-e OH_PROJECT=$H -e OH_AWAY_HUB=$H"
-case "$out" in *"OH_AWAY_BYPASS=1 OH_PROJECT"*|*"cd $H"*) bad "the marker is set through the shell, or the line changes directory" ;; *) ok "...the marker goes through tmux -e, never through the shell" ;; esac
-case "$(printf '%s\n' "$out" | grep -v '^#')" in *" -A "*|*attach*) bad "the start line can attach to a running hub" ;; *) ok "...and never attaches to a running session" ;; esac
-case "$out" in *"exit the hub in it first"*) bad "no tmux session of the hub is running, yet the line says to exit it" ;; *) ok "...says nothing about a running session when there is none" ;; esac
-oh_tmux new-session -d -s hub 'sleep 600'
-out5=$(hub away --until +1h); assert_contains "a hub session already running (it lacks the marker): told to exit it first" "$out5" "A tmux session named hub is running: exit the hub in it first"
-case "$(printf '%s\n' "$out5" | grep -v '^#')" in *" -A "*|*attach*) bad "...the line attaches to it" ;; *) ok "...and the line still never attaches" ;; esac
-assert_contains "...back says so too" "$(hub back)" "A tmux session named hub is running: exit the hub in it first"
-oh_tmux kill-session -t =hub
+assert_contains "...the hub's start line is a kitty line, marked and in bypass" "$out" "kitty @ --to $OH_KITTY_ADDRESS launch --type tab --tab-title hub --title hub --cwd $H --keep-focus --env OH_AWAY_BYPASS=1 --env OH_PROJECT=$H --env OH_AWAY_HUB=$H"
+assert_contains "...with the hub's own project and hub folders for the away hook" "$out" "--env OH_PROJECT=$H --env OH_AWAY_HUB=$H"
+case "$out" in *"bash -c 'exec opencode"*) ok "...the marker goes through kitty --env, never through the shell" ;; *) bad "...the marker is set through the shell, or the line changes directory" ;; esac
+case "$(printf '%s\n' "$out" | grep -v '^#')" in *focus-tab*|*attach*) bad "the start line can focus or attach to a running hub" ;; *) ok "...and never focuses or attaches to a running tab" ;; esac
+case "$out" in *"exit the hub in it first"*) bad "no kitty tab of the hub is running, yet the line says to exit it" ;; *) ok "...says nothing about a running tab when there is none" ;; esac
+t_keep_tab hub
+out5=$(hub away --until +1h); assert_contains "a kitty tab already running (it lacks the marker): told to exit it first" "$out5" "A kitty tab named hub is running: exit the hub in it first"
+case "$(printf '%s\n' "$out5" | grep -v '^#')" in *focus-tab*|*attach*) bad "...the line focuses it" ;; *) ok "...and the line still never focuses it" ;; esac
+assert_contains "...back says so too" "$(hub back)" "A kitty tab named hub is running: exit the hub in it first"
+kitty @ --to "$OH_KITTY_ADDRESS" close-tab --match "title:hub" 2>/dev/null
 out2=$(hub away --until +1h)
 case "$out2" in *"trust"*|*"warning"*|*"bypass warning"*) bad "away asks for a warning or a trust check before the owner leaves" ;; *) ok "...nothing is asked by hand before the owner leaves (opencode has no folder-trust dialog)" ;; esac
 [ ! -e "$P/away-mcp.json" ] && ok "...no away-mcp.json is written, and an earlier version's file is removed" || bad "away wrote an away-mcp.json, or left an earlier version's"
@@ -100,9 +100,10 @@ assert_contains "...and that SendMessage is held to the hub and its teams, so pe
 assert_contains "...and that no remote host is used" "$out" "No remote host"
 assert_eq "...the time away began is kept for the screen" "$(jq -r '.since | length' "$P/away.json")" "20"
 printf 'lead\n' > "$P/name"; out3=$(hub away --until +1h); out4=$(hub back)
-assert_contains "the start line names the hub as its folder chose" "$out3" "new-session -s lead -c $H -e OH_AWAY_BYPASS=1"
-assert_contains "...and its opencode" "$out3" "opencode --auto"
-assert_contains "...and so does back's" "$out4" "new-session -s lead -c $H -e OH_PROJECT=$H env -u OH_AWAY_BYPASS -u OH_AWAY_HUB -u OH_AWAY_MCP_ALLOW opencode"
+assert_contains "the start line names the hub as its folder chose" "$out3" "--tab-title lead --title lead --cwd $H --keep-focus --env OH_AWAY_BYPASS=1"
+assert_contains "...and its opencode" "$out3" "-- bash -c 'exec opencode --auto'"
+assert_contains "...and so does back's" "$out4" "--tab-title lead --title lead --cwd $H --keep-focus --env OH_PROJECT=$H"
+assert_contains "...and so does back's" "$out4" "-- bash -c 'exec opencode'"
 rm -f "$P/name"
 jq '.session_id = "sess-hub-1"' "$P/hub.json" > "$P/hub.json.t" && mv "$P/hub.json.t" "$P/hub.json"
 out=$(hub away --until +1d)
@@ -125,9 +126,9 @@ outc=$(hub away --until +1h --tools WebFetch)
 case "$outc" in *"Chrome\\"*|*",Chrome"*|*"tools=Chrome"*) bad "without --chrome the tools= line holds Chrome" ;; *) ok "without --chrome the list has no Chrome" ;; esac
 assert_contains "...and the output says Chrome is off" "$outc" "Chrome is off for every away session"
 hub away --until +1h --chrome x >/dev/null 2>&1; assert_status "--chrome takes no value" $? 64
-case "$out" in *OH_AWAY_CHROME*) bad "the hub's own start line carries the Chrome grant" ;; *) ok "the hub's own start line never carries the grant" ;; esac
+if printf '%s\n' "$out" | grep -qE 'OH_AWAY_CHROME=[0-9A-Za-z]'; then bad "the hub's own start line carries the Chrome grant"; else ok "the hub's own start line never carries the grant"; fi
 case "$outc" in *"--auto"*) ok "...and keeps --auto" ;; *) bad "the hub's start line lost --auto" ;; esac
-outc=$(hub away --until +1h --chrome); case "$outc" in *OH_AWAY_CHROME*) bad "away --chrome gives the hub's own start the grant" ;; *) ok "...also with --chrome" ;; esac
+outc=$(hub away --until +1h --chrome); if printf '%s\n' "$outc" | grep -qE 'OH_AWAY_CHROME=[0-9A-Za-z]'; then bad "away --chrome gives the hub's own start the grant"; else ok "...also with --chrome"; fi
 assert_contains "......its start line carries --auto" "$outc" "opencode --auto"
 
 # ---- away-args: the same start, as items ----
@@ -144,10 +145,9 @@ jq 'del(.session_id)' "$P/hub.json" > "$P/hub.json.t" && mv "$P/hub.json.t" "$P/
 aa=$(dhub away-args)
 assert_eq "...with no session recorded: in bypass, nothing else" "$(printf '%s\n' "$aa" | grep '^arg' | tr '\n' ' ')" "arg --auto "
 # the start line of oh-hub away carries the same items after opencode, in the same order
-mkdel "$H" "" "docs"; sl=$(cd "$H" && "$DB/oh-hub" away --until +1h --mcp-allow docs | grep ' new-session ')
-rebuilt=$(printf '%s\n' "$aa" | sed -n 's/^env \(OH_[A-Z_]*\)=\(.*\)$/-e \1=\2/p; s/^arg \(.*\)$/\1/p' | tr '\n' ' ')
-assert_contains "the start line holds the env items in order" "$sl" "-e OH_AWAY_BYPASS=1 -e OH_PROJECT=$H -e OH_AWAY_HUB=$H -e OH_AWAY_MCP_ALLOW=docs opencode"
-assert_eq "...and the opencode arguments of away-args, in order, after opencode" "${sl#* opencode }" "$(printf '%s\n' "$aa" | sed -n 's/^arg //p' | tr '\n' ' ' | sed 's/ $//')"
+mkdel "$H" "" "docs"; sl=$(cd "$H" && "$DB/oh-hub" away --until +1h --mcp-allow docs | grep ' launch --type tab ')
+assert_contains "the start line holds the env items in order" "$sl" "--env OH_AWAY_BYPASS=1 --env OH_PROJECT=$H --env OH_AWAY_HUB=$H --env OH_AWAY_MCP_ALLOW=docs"
+assert_contains "...and the opencode arguments of away-args, in order, after opencode" "$sl" "-- bash -c 'exec opencode --auto'"
 rm -f "$DF"; dhub away-args >/dev/null 2>"$T_TMP/aa.err"; assert_status "away-args with no delegate file is refused" $? 4
 assert_contains "...says why" "$(cat "$T_TMP/aa.err")" "no away start"
 H2="$T_TMP/work2"; mkdir -p "$H2/$T_HUB"; H2=$(cd "$H2" && pwd -P); printf '{"projects":[]}\n' > "$H2/$T_HUB/projects.json"; printf '{"name":"hub2"}\n' > "$H2/$T_HUB/hub.json"
@@ -159,9 +159,9 @@ jq '.session_id = "sess-hub-1"' "$P/hub.json" > "$P/hub.json.t" && mv "$P/hub.js
 out=$(hub back); assert_status "back" $? 0
 assert_contains "...prints the line that removes the file" "$out" "sudo rm -f -- "
 assert_contains "......the user's own, under delegate.d" "$out" "/delegate.d/$REALUID"
-case "$out" in *OH_AWAY_BYPASS=1*|*bypassPermissions*|*"-e OH_AWAY"*) bad "the restart line after away is marked or in bypass" ;; *) ok "...and a restart line with no marker and no bypass (the variables are unset for it)" ;; esac
-assert_contains "...which resumes the hub, the away variables unset for it" "$out" "env -u OH_AWAY_BYPASS -u OH_AWAY_HUB -u OH_AWAY_MCP_ALLOW opencode --session sess-hub-1"
-assert_contains "...and the lines are for a terminal outside tmux" "$out" "outside tmux"
+case "$out" in *OH_AWAY_BYPASS=1*|*bypassPermissions*) bad "the restart line after away is marked or in bypass" ;; *) ok "...and a restart line with no marker and no bypass (the away variables are set empty for it)" ;; esac
+assert_contains "...which resumes the hub, with the away variables set empty for it" "$out" "--env OH_AWAY_BYPASS= --env OH_AWAY_HUB= --env OH_AWAY_MCP_ALLOW= --env OH_AWAY_CHROME= -- bash -c 'exec opencode --session sess-hub-1'"
+assert_contains "...and the lines are for a terminal outside kitty" "$out" "outside kitty"
 # a scratch base: away and back print the line that removes the user's own delegate file
 OB="$T_TMP/oldbase"; mkdir -p "$OB"
 OBIN=$(t_base_bin oldbin "$OB") || bad "t_base_bin"
@@ -221,7 +221,7 @@ for bad_tool in Bash CronCreate workflow "Workflow,Bash" "Workflow,,WebFetch" "W
   case "$o" in *sudo*) bad "--tools '$bad_tool' printed a sudo line" ;; *) ok "...and prints no sudo line" ;; esac
 done
 (cd "$H" && "$OBIN/oh-hub" away --until +1h --tools >/dev/null 2>&1); assert_status "--tools needs a value" $? 64
-for bad_allow in scp rsync sftp scp,sftp claude tmux oh-push oh-remote-sync vercel netlify ssh bash "scp rsync" "scp,,sftp" 'a;b'; do
+for bad_allow in scp rsync sftp scp,sftp claude kitty oh-push oh-remote-sync vercel netlify ssh bash "scp rsync" "scp,,sftp" 'a;b'; do
   o=$(cd "$H" && "$OBIN/oh-hub" away --until +1h --allow "$bad_allow" 2>"$T_TMP/away.err"); rc=$?
   assert_status "--allow '$bad_allow' is refused" $rc 4
   assert_contains "...saying allow= is reserved" "$(cat "$T_TMP/away.err")" "allow= is reserved"
@@ -320,10 +320,10 @@ if [ "$READABLE" != 1 ]; then
 fi
 # ---- recover: what is due on each beat, capped ----
 cp "$P/tasks.jsonl" "$T_TMP/tasks.saved"
-kp=$(oh_tmux list-panes -t keep -F '#{pane_id}' | head -1); ki=$(oh_pane_identity "$OH_TMUX_SOCKET" "$kp")
+kp=$(t_first_window_in keep); ki=$(oh_pane_identity "$OH_KITTY_ADDRESS" "$kp")
 mkorch() {  # mkorch <project> <opencode pid>: a registered orchestrator on the keep pane
   local S="$H/$1/$T_STATE"; mkdir -p "$S/team/orchestrator"
-  jq -nc --arg k "$OH_TMUX_SOCKET" --arg kp "$kp" --arg p "${ki%%$'\t'*}" --arg s "${ki#*$'\t'}" --arg c "$2" --arg cs "$( [ "$2" = 99999 ] && echo 'Mon Jan  1 00:00:00 2001' || oh_lstart "$2")" --arg n "$1-orchestrator" \
+  jq -nc --arg k "$OH_KITTY_ADDRESS" --arg kp "$kp" --arg p "${ki%%$'\t'*}" --arg s "${ki#*$'\t'}" --arg c "$2" --arg cs "$( [ "$2" = 99999 ] && echo 'Mon Jan  1 00:00:00 2001' || oh_lstart "$2")" --arg n "$1-orchestrator" \
     '{agents:[{name:"orchestrator", pane:$kp, socket:$k, pane_pid:$p, pane_started:$s, opencode_pid:$c, opencode_started:$cs, name_full:$n}]}' > "$S/team.json"
   jq -nc --arg s "sess-$RANDOM-$RANDOM" '{session_id:$s, source:"self"}' > "$S/team/orchestrator/session.json"
 }
@@ -332,8 +332,8 @@ mkorch alpha 99999; mkorch gamma 99999; mkorch delta 99999
 ( exec -a opencode sleep 600 ) >/dev/null 2>&1 & bpid=$!; disown "$bpid"; t_track "$bpid"; sleep 0.3
 mkorch beta "$bpid"
 # beta's one agent runs in a window of its own
-aw=$(oh_tmux new-window -d -P -F '#{pane_id}' -t keep: -n impl 'sleep 600'); ai=$(oh_pane_identity "$OH_TMUX_SOCKET" "$aw")
-jq --arg k "$OH_TMUX_SOCKET" --arg p "$aw" --arg pp "${ai%%$'\t'*}" --arg ps "${ai#*$'\t'}" '.agents += [{name:"impl", pane:$p, socket:$k, pane_pid:$pp, pane_started:$ps}]' "$H/beta/$T_STATE/team.json" > "$T_TMP/tj" && mv "$T_TMP/tj" "$H/beta/$T_STATE/team.json"
+aw=$(t_window keep impl 'sleep 600'); ai=$(oh_pane_identity "$OH_KITTY_ADDRESS" "$aw")
+jq --arg k "$OH_KITTY_ADDRESS" --arg p "$aw" --arg pp "${ai%%$'\t'*}" --arg ps "${ai#*$'\t'}" '.agents += [{name:"impl", pane:$p, socket:$k, pane_pid:$pp, pane_started:$ps}]' "$H/beta/$T_STATE/team.json" > "$T_TMP/tj" && mv "$T_TMP/tj" "$H/beta/$T_STATE/team.json"
 rec() { if [ "$READABLE" = 1 ]; then OH_AWAY_BYPASS=1 OH_PROJECT="$H" node "$CLN" recover "$@" 2>/dev/null; else OH_AWAY_BYPASS=1 bash "$CLD" recover "$@" 2>/dev/null; fi; }
 act() { printf '%s' "$1" | jq -r '[.actions[] | "\(.action):\(.project)"] | join(",")'; }
 blk() { printf '%s' "$1" | jq -r '[.blocked[] | "\(.action):\(.project)"] | join(",")'; }
@@ -351,7 +351,7 @@ r=$(rec --json); assert_eq "a held project is never woken" "$(act "$r")" "wake:a
 hub hold gamma --off >/dev/null; assert_eq "...released" "$(hub status gamma --json | jq -r '.projects[0].held')" "false"
 # agents: RESPAWN once, when one goes from running to stopped since the previous beat
 r=$(rec --json); assert_eq "an agent that runs is left alone (first beat)" "$(act "$r" | tr ',' '\n' | grep -c respawn)" "0"
-oh_tmux kill-pane -t "$aw"; sleep 0.5
+kitty @ --to "$OH_KITTY_ADDRESS" close-window --match "id:$aw"; sleep 0.5
 r=$(rec --json); assert_eq "an agent that stopped since the last beat: its orchestrator is told" "$(act "$r" | tr ',' '\n' | grep respawn)" "respawn:beta"
 assert_eq "...naming it" "$(printf '%s' "$r" | jq -r '[.actions[] | select(.action == "respawn")][0].agents | join(",")')" "impl"
 r=$(rec --json); assert_eq "...and once: the next beat does not say it again" "$(act "$r" | tr ',' '\n' | grep -c respawn)" "0"
@@ -360,10 +360,10 @@ mk eps; hub add eps --home eps >/dev/null
 ( exec -a opencode sleep 600 ) >/dev/null 2>&1 & epid=$!; disown "$epid"; t_track "$epid"; sleep 0.3
 mkorch eps "$epid"
 EW="$H/eps-wt"; git -C "$H/eps" worktree add -q "$EW" -b eps-team; EW=$(cd "$EW" && pwd -P); mkdir -p "$EW/$T_STATE"
-ew=$(oh_tmux new-window -d -P -F '#{pane_id}' -t keep: -n wimpl 'sleep 600'); ei=$(oh_pane_identity "$OH_TMUX_SOCKET" "$ew")
-jq -nc --arg k "$OH_TMUX_SOCKET" --arg p "$ew" --arg pp "${ei%%$'\t'*}" --arg ps "${ei#*$'\t'}" '{agents:[{name:"wimpl", pane:$p, socket:$k, pane_pid:$pp, pane_started:$ps}]}' > "$EW/$T_STATE/team.json"
+ew=$(t_window keep wimpl 'sleep 600'); ei=$(oh_pane_identity "$OH_KITTY_ADDRESS" "$ew")
+jq -nc --arg k "$OH_KITTY_ADDRESS" --arg p "$ew" --arg pp "${ei%%$'\t'*}" --arg ps "${ei#*$'\t'}" '{agents:[{name:"wimpl", pane:$p, socket:$k, pane_pid:$pp, pane_started:$ps}]}' > "$EW/$T_STATE/team.json"
 rec --json >/dev/null
-oh_tmux kill-pane -t "$ew"; sleep 0.5
+kitty @ --to "$OH_KITTY_ADDRESS" close-window --match "id:$ew"; sleep 0.5
 r=$(rec --json); assert_eq "an agent of a worktree team that stopped since the last beat: its orchestrator is told" "$(act "$r" | tr ',' '\n' | grep 'respawn:eps')" "respawn:eps"
 assert_eq "...naming it" "$(printf '%s' "$r" | jq -r '[.actions[] | select(.action == "respawn" and .project == "eps")][0].agents | join(",")')" "wimpl"
 # a Claude that is not the hub hub.json records does not recover, marker or not
@@ -389,20 +389,20 @@ chmod +x "$FJ/jq"
 PATH="$FJ:$PATH" OH_AWAY_BYPASS=1 bash "$CLX" recover --json >/dev/null 2>"$T_TMP/n3.err"; assert_status "recover from a Claude that is not the hub, with a fake jq first on PATH" $? 4
 assert_contains "...is still refused as another session" "$(cat "$T_TMP/n3.err")" "hub.json records"
 # recover reads every project's state without the hub's lock: a log meanwhile is not held up
-tmx=$(command -v tmux); slow="$T_TMP/slow"; mkdir -p "$slow"; rm -f "$T_TMP/slow.done"
-printf '#!/bin/sh\nif [ ! -e "%s/slow.done" ]; then touch "%s/slow.done"; sleep 4; fi\nexec "%s" "$@"\n' "$T_TMP" "$T_TMP" "$tmx" > "$slow/tmux"; chmod +x "$slow/tmux"
+tk=$(command -v kitty); slow="$T_TMP/slow"; mkdir -p "$slow"; rm -f "$T_TMP/slow.done"
+printf '#!/bin/sh\nif [ ! -e "%s/slow.done" ]; then touch "%s/slow.done"; sleep 4; fi\nexec "%s" "$@"\n' "$T_TMP" "$T_TMP" "$tk" > "$slow/kitty"; chmod +x "$slow/kitty"
 ( PATH="$slow:$PATH" OH_AWAY_BYPASS=1 OH_PROJECT="$H" node "$CLN" recover --json > "$T_TMP/slowrec.out" 2>/dev/null ) & sr=$!; t_track "$sr"; sleep 1
 t0=$(date +%s); hub log "$ta" note --note "while recover reads" >/dev/null 2>&1; lrc=$?; t1=$(date +%s)
 assert_status "a log while recover is still reading state" "$lrc" 0
 [ $((t1 - t0)) -le 2 ] && ok "...is not held up by it" || bad "the log waited $((t1 - t0)) s for the lock"
 wait "$sr"; assert_eq "...and recover still finishes" "$(jq -r .away "$T_TMP/slowrec.out")" "true"
 # a start waiting on a dialog is the owner's
-dp=$(oh_open_window delta orchestrator "$H/delta" "exec opencode" -e "OH_FAKE_OPENCODE=dialog" -e "OPENHOUSE_HOME=$OPENHOUSE_HOME" -e "OH_TMUX_SOCKET=$OH_TMUX_SOCKET"); sleep 1
-di=$(oh_pane_identity "$OH_TMUX_SOCKET" "$dp"); mkdir -p "$P/panes"
-jq -nc --arg p "$dp" --arg s "$OH_TMUX_SOCKET" --arg i "${di%%$'\t'*}" --arg t "${di#*$'\t'}" '{pane:$p, socket:$s, pane_pid:$i, pane_started:$t, kind:"wake", line:"x", typed:false, sender_pid:"1", sender_started:"x", at:"2026-10-06T00:00:00Z"}' > "$P/panes/delta.json"
+dp=$(oh_open_window delta orchestrator "$H/delta" "exec opencode" -e "OH_FAKE_OPENCODE=dialog" -e "OPENHOUSE_HOME=$OPENHOUSE_HOME" -e "OH_KITTY_ADDRESS=$OH_KITTY_ADDRESS"); sleep 1
+di=$(oh_pane_identity "$OH_KITTY_ADDRESS" "$dp"); mkdir -p "$P/panes"
+jq -nc --arg p "$dp" --arg s "$OH_KITTY_ADDRESS" --arg i "${di%%$'\t'*}" --arg t "${di#*$'\t'}" '{pane:$p, socket:$s, pane_pid:$i, pane_started:$t, kind:"wake", line:"x", typed:false, sender_pid:"1", sender_started:"x", at:"2026-10-06T00:00:00Z"}' > "$P/panes/delta.json"
 r=$(rec --json)
 assert_eq "a wake stopped at a dialog is listed for the owner" "$(printf '%s' "$r" | jq -r '[.actions[] | select(.action == "list" and .project == "delta")] | length')" "1"
-rm -f "$P/panes/delta.json"; oh_tmux kill-pane -t "$dp"
+rm -f "$P/panes/delta.json"; kitty @ --to "$OH_KITTY_ADDRESS" close-window --match "id:$dp"
 # the caps count within a rolling 24 hours
 rj="$P/recovery.jsonl"; : > "$rj"
 for i in 1 2 3; do jq -nc --argjson e "$((NOW - 100 * i))" '{epoch:$e, action:"wake", item:"alpha"}' >> "$rj"; done
@@ -444,12 +444,12 @@ HS="$P/hung-state.json"; WF="$OH_REPO_ROOT/tests/fixtures/working/06-working-7s.
 : > "$rj"
 hpane() {  # hpane <fixture> [trap] [opencode]: a pane drawing the capture, then a process named opencode (TERM ignored with "trap"); sets HPANE HPID HSTART
   local pre=""; [ "${2:-}" = trap ] && pre="trap '' TERM; "
-  HPANE=$(oh_tmux new-window -d -P -F '#{pane_id}' -t keep: -n h "exec bash -c \"cat '$1'; ${pre}exec -a opencode sleep 600\""); sleep 1
-  local id; id=$(oh_pane_identity "$OH_TMUX_SOCKET" "$HPANE"); HPID=${id%%$'\t'*}; HSTART=${id#*$'\t'}; t_track "$HPID"
+  HPANE=$(t_window keep h "exec bash -c \"cat '$1'; ${pre}exec -a opencode sleep 600\""); sleep 1
+  local id; id=$(oh_pane_identity "$OH_KITTY_ADDRESS" "$HPANE"); HPID=${id%%$'\t'*}; HSTART=${id#*$'\t'}; t_track "$HPID"
 }
 hagent() {  # hagent <project> <agent> <fixture> [trap]: a registered agent on such a pane
   hpane "$3" "${4:-}"
-  jq --arg k "$OH_TMUX_SOCKET" --arg p "$HPANE" --arg pp "$HPID" --arg ps "$HSTART" --arg n "$2" '.agents += [{name:$n, pane:$p, socket:$k, pane_pid:$pp, pane_started:$ps}]' \
+  jq --arg k "$OH_KITTY_ADDRESS" --arg p "$HPANE" --arg pp "$HPID" --arg ps "$HSTART" --arg n "$2" '.agents += [{name:$n, pane:$p, socket:$k, pane_pid:$pp, pane_started:$ps}]' \
     "$H/$1/$T_STATE/team.json" > "$T_TMP/tj" && mv "$T_TMP/tj" "$H/$1/$T_STATE/team.json"
 }
 ago() { jq --arg k "$1" --argjson d "$2" '.[$k].since -= $d' "$HS" > "$T_TMP/hs" && mv "$T_TMP/hs" "$HS"; }   # ago <key> <seconds>: first seen that long ago
@@ -471,15 +471,15 @@ assert_contains "...and a hung agent is told as a restart, in plain words" "$(pr
 r=$(rec --json); assert_eq "...once: the next beat does not restart or respawn it again" "$(restarts "$r")$(act "$r" | tr ',' '\n' | grep -c respawn)" "0"
 # a hung agent of a team that sits in a worktree is found through that root's own team.json, and stopped
 hpane "$WF"; WH_PID=$HPID; WH_START=$HSTART
-jq --arg k "$OH_TMUX_SOCKET" --arg p "$HPANE" --arg pp "$HPID" --arg ps "$HSTART" '.agents += [{name:"whung", pane:$p, socket:$k, pane_pid:$pp, pane_started:$ps}]' \
+jq --arg k "$OH_KITTY_ADDRESS" --arg p "$HPANE" --arg pp "$HPID" --arg ps "$HSTART" '.agents += [{name:"whung", pane:$p, socket:$k, pane_pid:$pp, pane_started:$ps}]' \
   "$EW/$T_STATE/team.json" > "$T_TMP/tj" && mv "$T_TMP/tj" "$EW/$T_STATE/team.json"
 r=$(rec --json); ago "eps/$EW:whung" 1000; r=$(rec --json)
 assert_eq "a frozen agent of a worktree team: named for a restart" "$(restarts "$r")" "whung"
 live "$WH_PID" "$WH_START" && bad "the hung worktree agent is still running" || ok "...and its Claude was stopped"
 # the same agent name in two team roots of one project is two agents: each is judged on its own state
 hpane "$WF"; HD1=$HPID; HS1=$HSTART; HP1=$HPANE; hpane "$WF"; HD2=$HPID; HS2=$HSTART; HP2=$HPANE
-jq --arg k "$OH_TMUX_SOCKET" --arg p "$HP1" --arg pp "$HD1" --arg ps "$HS1" '.agents += [{name:"hdup", pane:$p, socket:$k, pane_pid:$pp, pane_started:$ps}]' "$H/eps/$T_STATE/team.json" > "$T_TMP/tj" && mv "$T_TMP/tj" "$H/eps/$T_STATE/team.json"
-jq --arg k "$OH_TMUX_SOCKET" --arg p "$HP2" --arg pp "$HD2" --arg ps "$HS2" '.agents += [{name:"hdup", pane:$p, socket:$k, pane_pid:$pp, pane_started:$ps}]' "$EW/$T_STATE/team.json" > "$T_TMP/tj" && mv "$T_TMP/tj" "$EW/$T_STATE/team.json"
+jq --arg k "$OH_KITTY_ADDRESS" --arg p "$HP1" --arg pp "$HD1" --arg ps "$HS1" '.agents += [{name:"hdup", pane:$p, socket:$k, pane_pid:$pp, pane_started:$ps}]' "$H/eps/$T_STATE/team.json" > "$T_TMP/tj" && mv "$T_TMP/tj" "$H/eps/$T_STATE/team.json"
+jq --arg k "$OH_KITTY_ADDRESS" --arg p "$HP2" --arg pp "$HD2" --arg ps "$HS2" '.agents += [{name:"hdup", pane:$p, socket:$k, pane_pid:$pp, pane_started:$ps}]' "$EW/$T_STATE/team.json" > "$T_TMP/tj" && mv "$T_TMP/tj" "$EW/$T_STATE/team.json"
 r=$(rec --json); ago "eps/hdup" 1000; ago "eps/$EW:hdup" 1000; r=$(rec --json)
 assert_eq "a hung agent name in two roots: both are stopped, each by its own record" "$(restarts "$r")" "hdup,hdup"
 live "$HD1" "$HS1" && bad "the home's hdup is still running" || ok "...the home's was stopped"
@@ -521,7 +521,7 @@ r=$(rec --json); assert_eq "three restarts older than 24 hours do not count" "$(
 # an orchestrator is a session too: its opencode is the recorded opencode pid, its screen the registered pane (the opencode runs under that pane's
 # shell, as a --self orchestrator's does); it is woken, not respawned
 printf 'cat "$1"; (exec -a opencode sleep 600) & echo $! > "$2"; wait; exec sleep 600\n' > "$T_TMP/orch.sh"
-opane=$(oh_tmux new-window -d -P -F '#{pane_id}' -t keep: -n orch "exec bash '$T_TMP/orch.sh' '$WF' '$T_TMP/oopencode.pid'"); sleep 1; oi=$(oh_pane_identity "$OH_TMUX_SOCKET" "$opane")
+opane=$(t_window keep orch "exec bash '$T_TMP/orch.sh' '$WF' '$T_TMP/oopencode.pid'"); sleep 1; oi=$(oh_pane_identity "$OH_KITTY_ADDRESS" "$opane")
 OC=$(cat "$T_TMP/oopencode.pid"); t_track "$OC"; OCS=$(oh_lstart "$OC"); BPS=$(jq -r '.agents[] | select(.name == "orchestrator") | .opencode_started' "$H/beta/$T_STATE/team.json")
 setorch() {  # setorch <opencode pid> <its start>: beta's orchestrator on the orch pane, with that opencode
   jq --arg p "$opane" --arg pp "${oi%%$'\t'*}" --arg ps "${oi#*$'\t'}" --arg c "$1" --arg cs "$2" \

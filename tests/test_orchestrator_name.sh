@@ -4,14 +4,14 @@
 . "$OH_REPO_ROOT/bin/oh-lib.sh"
 t_setup
 r=$(t_repo proj); cd "$r" || exit 2; mkdir -p $T_STATE; echo role > "$T_TMP/impl.md"; echo rules > "$T_TMP/RULES.md"
-env -u OPENHOUSE_HOME tmux -S "$OH_TMUX_SOCKET" new-session -d -s keep 'sleep 600'
+t_keep_tab keep
 # an opencode stand-in (an interpreter running a script named opencode) that stays alive
 mkdir -p "$T_TMP/cl"; printf '#!/usr/bin/env bash\nexec -a "$0" sleep 600\n' > "$T_TMP/cl/opencode"
 bash "$T_TMP/cl/opencode" & cpid=$!; t_track "$cpid"; sleep 0.3
 record() { t_seed_session sess-live "$r" "$1" 0 >/dev/null; }
 team() {  # team [name_full]: the --self orchestrator's entry, naming the stand-in
   jq -nc --arg c "$cpid" --arg s "$(oh_lstart "$cpid")" --arg f "${1:-}" --arg sid "sess-live" \
-    '{agents:[{name:"orchestrator", pane:"%0", opencode_pid:$c, opencode_started:$s, session_id:$sid} + (if $f != "" then {name_full:$f} else {} end)]}' > $T_STATE/team.json
+    '{agents:[{name:"orchestrator", pane:"0", opencode_pid:$c, opencode_started:$s, session_id:$sid} + (if $f != "" then {name_full:$f} else {} end)]}' > $T_STATE/team.json
 }
 
 team; record "myproj-orchestrator"
@@ -30,7 +30,7 @@ for loc in C en_US.UTF-8; do
   record "orchestré"; assert_eq "a non-ASCII name is not typed under $loc" "$(LC_ALL=$loc oh_orchestrator_name "$r" 2>/dev/null)" "at-self"
 done
 # the session the team entry names is not in opencode's store: the recorded name, quietly
-jq -nc --arg c "$cpid" --arg s "$(oh_lstart "$cpid")" '{agents:[{name:"orchestrator", pane:"%0", opencode_pid:$c, opencode_started:$s, session_id:"sess-gone", name_full:"at-self"}]}' > $T_STATE/team.json
+jq -nc --arg c "$cpid" --arg s "$(oh_lstart "$cpid")" '{agents:[{name:"orchestrator", pane:"0", opencode_pid:$c, opencode_started:$s, session_id:"sess-gone", name_full:"at-self"}]}' > $T_STATE/team.json
 assert_eq "a session that does not exist: the recorded name, quietly" "$(oh_orchestrator_name "$r" 2>"$T_TMP/err")" "at-self"
 assert_eq "...nothing on stderr" "$(cat "$T_TMP/err")" ""
 rm -f "$OPENCODE_STATE_DIR/opencode.db"
@@ -53,11 +53,11 @@ team "at-self"; record "myproj-orchestrator"
 spawn() { oh-spawn --agent "$1" --role "$T_TMP/impl.md" --rules "$T_TMP/RULES.md" --model sonnet --effort medium --mode auto --still 2 --max-wait 15 >/dev/null; }
 spawn impl; assert_status "spawn" $? 0
 pane=$(jq -r '.agents[]|select(.name=="impl").pane' $T_STATE/team.json)
-assert_contains "the pickup line names the orchestrator's session" "$(oh_tmux capture-pane -p -J -S - -t "$pane")" "Report to myproj-orchestrator."
+assert_contains "the pickup line names the orchestrator's session" "$(t_screen "$pane")" "Report to myproj-orchestrator."
 assert_contains "...and so does the handoff skeleton" "$(cat $T_STATE/handoffs/impl.md)" "Report only to myproj-orchestrator."
 record "myproj-orch-2"
 oh-rotate impl --still 2 --settle 1 >/dev/null; assert_status "rotate" $? 0
-assert_contains "a rename before a rotation is followed" "$(oh_tmux capture-pane -p -J -S - -t "$pane")" "Report to myproj-orch-2."
+assert_contains "a rename before a rotation is followed" "$(t_screen "$pane")" "Report to myproj-orch-2."
 
 # the orchestrator's own pickup line (oh-self-rotate): its own name, its handoff, and no report, wait or role dir
 own=$(oh_pickup_line proj "$r" orchestrator)
@@ -70,7 +70,7 @@ assert_contains "a spawned agent's line is unchanged" "$(oh_pickup_line proj "$r
 jq '.agents |= map(if .name == "impl" then . + {opencode_pid: .pane_pid, opencode_started: .pane_started} else select(.name != "orchestrator") end)' $T_STATE/team.json > "$T_TMP/t.json" && mv "$T_TMP/t.json" $T_STATE/team.json
 oh-self-rotate impl --still 2 --settle 1; assert_status "oh-self-rotate returns at once" $? 0
 for i in $(seq 1 40); do grep -q "rotated impl" $T_STATE/rotate.log 2>/dev/null && [ "$(grep -c 'rotated impl' $T_STATE/rotate.log)" -ge 2 ] && break; sleep 0.5; done
-assert_contains "...and the orchestrator gets its own short line" "$(oh_tmux capture-pane -p -J -S - -t "$pane")" "GOT: You are proj-orchestrator. Read $r/$T_STATE/handoffs/impl.md from the top: its START HERE block is your prompt."
+assert_contains "...and the orchestrator gets its own short line" "$(t_screen "$pane")" "GOT: You are proj-orchestrator. Read $r/$T_STATE/handoffs/impl.md from the top: its START HERE block is your prompt."
 
 # --self records the name: --name, else the session's own, else none
 # a fake opencode that seeds a scratch session named $SELF_NAME (as opencode does), then runs oh-spawn --self below itself
@@ -91,7 +91,7 @@ OH_FAKE_OPENCODE_SESSIONS="$OPENCODE_STATE_DIR/sessions.json" oh-spawn "$@"
 echo rc=$? >> "$SELF_OUT"; sleep 30
 FAKE
 chmod +x "$T_TMP/cl2/opencode"
-selfrun() { local o="$1"; shift; oh_tmux new-session -d -c "$r" -e "OPENHOUSE_HOME=$OPENHOUSE_HOME" -e "OPENCODE_STATE_DIR=$OPENCODE_STATE_DIR" -e "SELF_OUT=$o" -e "SELF_NAME=$SELF_NAME" "bash $T_TMP/cl2/opencode $(printf '%q ' "$@") >>$o 2>&1"; sleep 2; }
+selfrun() { local o="$1"; shift; kitty @ --to "$OH_KITTY_ADDRESS" launch --type tab --tab-title selfrun --title selfrun --cwd "$r" --env "OPENHOUSE_HOME=$OPENHOUSE_HOME" --env "OPENCODE_STATE_DIR=$OPENCODE_STATE_DIR" --env "SELF_OUT=$o" --env "SELF_NAME=$SELF_NAME" -- bash -c "bash $T_TMP/cl2/opencode $(printf '%q ' "$@") >>$o 2>&1" >/dev/null; sleep 2; }
 SELF_NAME="owner-orch" selfrun "$T_TMP/s1.out" --self --agent orchestrator
 assert_contains "--self ran" "$(cat "$T_TMP/s1.out")" "rc=0"
 assert_eq "--self records the session's own name" "$(jq -r '.agents[]|select(.name=="orchestrator").name_full' $T_STATE/team.json)" "owner-orch"

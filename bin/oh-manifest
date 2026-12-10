@@ -10,13 +10,13 @@ touch "$FILE"
 
 allowed() {
   case "$1" in
-    worktree) echo "path base" ;; tmux) echo "socket pane agent" ;; process) echo "pid port" ;;
+    worktree) echo "path base" ;; kitty) echo "socket pane agent" ;; process) echo "pid port" ;;
     dir|file) echo "path" ;; remote) echo "host path" ;; *) return 1 ;;
   esac
 }
 required() {
   case "$1" in
-    worktree) echo "path base" ;; tmux) echo "socket pane agent" ;; process) echo "pid" ;;
+    worktree) echo "path base" ;; kitty) echo "socket pane agent" ;; process) echo "pid" ;;
     dir|file) echo "path" ;; remote) echo "host path" ;;
   esac
 }
@@ -25,7 +25,7 @@ valid_value() {  # valid_value <field> <value>
   case "$v" in *$'\n'*|*$'\r'*) oh_die 4 "control character in $k" ;; esac
   case "$k" in
     pid|port) case "$v" in ''|*[!0-9]*) oh_die 4 "$k must be a number: $v" ;; esac ;;
-    pane) case "$v" in %[0-9]*) case "${v#%}" in *[!0-9]*) oh_die 4 "bad pane id: $v" ;; esac ;; *) oh_die 4 "bad pane id: $v" ;; esac ;;
+    pane) case "$v" in ''|*[!0-9]*) oh_die 4 "bad pane id: $v" ;; esac ;;
     agent) case "$v" in ''|*[!${OH_LOWER}${OH_UPPER}${OH_DIGITS}._-]*) oh_die 4 "bad agent name: $v" ;; esac ;;
     base) oh_is_branch_name "$v" || oh_die 4 "bad branch name: $v" ;;
     host) oh_is_host_name "$v" || oh_die 4 "bad host name: $v" ;;
@@ -44,7 +44,9 @@ cmd_add() {
     case "$seen" in *" $k "*) oh_die 4 "field '$k' given twice" ;; esac
     seen="$seen$k "
     valid_value "$k" "$v"
-    if { [ "$k" = path ] && [ "$kind" != remote ]; } || [ "$k" = socket ]; then
+    if [ "$k" = socket ]; then   # a kitty address: the shape, not a path to resolve (oh_pane_identity checks the instance answers)
+      case "$v" in unix:/*) ;; *) oh_die 4 "bad socket address: $v (a kitty address starts unix:)" ;; esac
+    elif [ "$k" = path ] && [ "$kind" != remote ]; then
       rp=$(oh_resolve_path "$v") || oh_die 4 "$rp"
       why=$(oh_check_path_safe "$rp" "$ROOT") || oh_die 4 "$why"
       if [ "$kind" = file ] || [ "$kind" = dir ]; then why=$(oh_check_path_outside "$rp" "$ROOT" "$FILE") || oh_die 4 "$why"; fi
@@ -64,7 +66,7 @@ cmd_add() {
     started=$(oh_lstart "$pid"); command=$(ps -o command= -p "$pid"); pgid=$(ps -o pgid= -p "$pid" | tr -d ' ')
     json=$(printf '%s' "$json" | jq -c --arg s "$started" --arg c "$command" --arg g "$pgid" '. + {started:$s, command:$c, pgid:$g}')
   fi
-  if [ "$kind" = tmux ]; then   # the pane's process and its start time: a pane id is reused by the next server
+  if [ "$kind" = kitty ]; then   # the pane's process and its start time: a pane id is reused by the next kitty
     local sock pane ident
     sock=$(printf '%s' "$json" | jq -r .socket); pane=$(printf '%s' "$json" | jq -r .pane)
     ident=$(oh_pane_identity "$sock" "$pane") || oh_die 4 "no pane $pane on $sock"

@@ -27,7 +27,7 @@ these already). Take a fact from here as recorded, but still run its check below
 - The start command's executable exists (`command -v`, or the script is present in `package.json`).
 - The port is free, or a server already answers its health check (a plain read-only request).
 - `git status` is clean, or you know why it is not; the base branch exists.
-- `tmux -V` is 3.0 or later, and `jq` is installed.
+- `kitty --version` is installed (a recent one), with remote control enabled, and `jq` is installed.
 - Free disk is enough: the skill passes the owner's minimum, `oh-disk --min-gb <n>`.
 
 ## 4. Ask only about what is left

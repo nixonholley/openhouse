@@ -38,7 +38,7 @@ for lc in C en_GB.UTF-8 de_DE.UTF-8; do
 done
 kill $live 2>/dev/null; wait $live 2>/dev/null
 
-# ---- a TMPDIR that would put the test tmux socket over the macOS limit is refused at the start ----
+# ---- a TMPDIR that would put the test kitty socket over the macOS limit is refused at the start ----
 LONG="$SW"; while [ ${#LONG} -lt 100 ]; do LONG="$LONG/x"; done; mkdir -p "$LONG"
 out=$(TMPDIR="$LONG" bash -c '. "$1"; t_setup; echo started' _ "$OH_REPO_ROOT/tests/lib.sh" 2>&1 </dev/null); rc=$?
 [ "$rc" -ne 0 ] && ok "a long TMPDIR stops t_setup" || bad "a long TMPDIR was accepted"

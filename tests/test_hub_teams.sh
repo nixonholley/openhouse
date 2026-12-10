@@ -4,7 +4,7 @@
 . "$(dirname "$0")/lib.sh"
 . "$OH_REPO_ROOT/bin/oh-lib.sh"
 t_setup
-env -u OPENHOUSE_HOME tmux -S "$OH_TMUX_SOCKET" new-session -d -s keep 'sleep 600'
+t_keep_tab keep
 H="$T_TMP/work"; mkdir -p "$H"; H=$(cd "$H" && pwd -P); P="$H/$T_HUB"
 hub() { (cd "$H" && oh-hub "$@"); }
 mk() { local d="$H/$1"; mkdir -p "$d"; git -C "$d" init -q -b main; git -C "$d" config user.email t@t; git -C "$d" config user.name t
@@ -42,12 +42,12 @@ hub init >/dev/null; hub add app --home app >/dev/null; hub add other --home oth
 mkdir -p "$T_TMP/cl"; printf '#!/usr/bin/env bash\ncd "%s" && oh-hub self "$@"\n' "$H" > "$T_TMP/cl/opencode"; bash "$T_TMP/cl/opencode" --name hub >/dev/null
 WT="$H/app-wt"; git -C "$H/app" worktree add -q "$WT" -b team; WT=$(cd "$WT" && pwd -P)
 mkdir -p "$WT/$T_STATE/team/orchestrator"
-kp=$(oh_tmux list-panes -t keep -F '#{pane_id}' | head -1); ki=$(oh_pane_identity "$OH_TMUX_SOCKET" "$kp")
+kp=$(t_first_window_in keep); ki=$(oh_pane_identity "$OH_KITTY_ADDRESS" "$kp")
 
 # ---- a team registered in a worktree of the home is seen ----
 assert_eq "no team anywhere: none" "$(proj '.projects[0].orchestrator.state')" "none"
 CP=$(live_pid "$WT")
-jq -nc --arg k "$OH_TMUX_SOCKET" --arg kp "$kp" --arg p "${ki%%$'\t'*}" --arg s "${ki#*$'\t'}" --arg c "$CP" --arg cs "$(oh_lstart "$CP")" \
+jq -nc --arg k "$OH_KITTY_ADDRESS" --arg kp "$kp" --arg p "${ki%%$'\t'*}" --arg s "${ki#*$'\t'}" --arg c "$CP" --arg cs "$(oh_lstart "$CP")" \
   '{agents:[{name:"orchestrator", pane:$kp, socket:$k, pane_pid:$p, pane_started:$s, opencode_pid:$c, opencode_started:$cs, name_full:"app-orchestrator"},
             {name:"impl", pane:$kp, socket:$k, pane_pid:$p, pane_started:$s}]}' > "$WT/$T_STATE/team.json"
 assert_eq "an orchestrator registered in a worktree of the home runs" "$(proj '.projects[0].orchestrator.state')" "running"
@@ -81,10 +81,10 @@ assert_eq "its opencode gone: stopped" "$(proj '.projects[0].orchestrator.state'
 # ---- wake resumes from the root the orchestrator was found in ----
 jq -nc '{session_id:"sess-wt", source:"spawned"}' > "$WT/$T_STATE/team/orchestrator/session.json"
 wp=$(hub wake app --mode auto --still 2 --max-wait 15 2>"$T_TMP/wake.err"); assert_status "wake of a worktree orchestrator" $? 0
-screen=$(oh_tmux capture-pane -p -J -S - -t "$wp")
+screen=$(t_screen "$wp")
 assert_contains "...resumes the session recorded in the worktree" "$screen" "ARGV: sess-wt"
-assert_eq "...in the worktree it was found in" "$(oh_tmux display-message -p -t "$wp" '#{pane_current_path}')" "$WT"
-oh_tmux kill-pane -t "$wp"; rm -f "$P/panes/app.json"
+assert_eq "...in the worktree it was found in" "$(oh_window_cwd "" "$wp")" "$WT"
+kitty @ --to "$OH_KITTY_ADDRESS" close-window --match "id:$wp" 2>/dev/null; rm -f "$P/panes/app.json"
 
 # ---- a session named after the project, in the home, is its orchestrator ----
 rm -rf "$WT/$T_STATE/team.json"
@@ -125,14 +125,14 @@ assert_eq "...and an older one there loses to the home's" "$(rs '.projects[0].or
 assert_eq "the home's conversation is the one recorded" "$(rs '.projects[0].orchestrator.session_id')" "bbbb2222-0000-0000-0000-000000000002"
 # wake
 wp=$(umask 077; hub wake res --mode auto --still 2 --max-wait 15 2>"$T_TMP/w.err"); assert_status "wake resumes it" $? 0
-screen=$(oh_tmux capture-pane -p -J -S - -t "$wp")
+screen=$(t_screen "$wp")
 assert_contains "...the session has the caller's umask (077), not the hub's 022" "$screen" "UMASK: 0077"
 assert_contains "...by session id" "$screen" "ARGV: bbbb2222-0000-0000-0000-000000000002"
 assert_contains "...named <project>-orchestrator" "$screen" "You are res-orchestrator"
 assert_contains "...the wake line carries --agent orchestrator" "$screen" "oh-spawn --self --agent orchestrator"
-assert_eq "...in the root whose session it was" "$(oh_tmux display-message -p -t "$wp" '#{pane_current_path}')" "$HOME_RES"
+assert_eq "...in the root whose session it was" "$(oh_window_cwd "" "$wp")" "$HOME_RES"
 hub wake res --still 2 --max-wait 15 >/dev/null 2>&1; assert_status "a second wake while the first is coming up is refused" $? 4
-oh_tmux kill-pane -t "$wp"; rm -f "$P/panes/res.json"
+kitty @ --to "$OH_KITTY_ADDRESS" close-window --match "id:$wp" 2>/dev/null; rm -f "$P/panes/res.json"
 sqlite3 "$OPENCODE_STATE_DIR/opencode.db" "update session_v2 set time_busy=1 where id='bbbb2222-0000-0000-0000-000000000002'"
 hub wake res --still 2 --max-wait 15 >/dev/null 2>"$T_TMP/w.err"; assert_status "a live session already holding that conversation refuses the wake" $? 4
 assert_contains "...and says so" "$(cat "$T_TMP/w.err")" "already open in a live session"
@@ -143,14 +143,14 @@ mk two; hub add two --home two >/dev/null
 T2="$H/two-wt"; git -C "$H/two" worktree add -q "$T2" -b two-team; T2=$(cd "$T2" && pwd -P); mkdir -p "$T2/$T_STATE/team/orchestrator" "$H/two/$T_STATE/team/orchestrator"
 T3="$H/two-wt3"; git -C "$H/two" worktree add -q "$T3" -b two-team3; T3=$(cd "$T3" && pwd -P); mkdir -p "$T3/$T_STATE"
 DEAD=$( ( exec -a opencode sleep 0.1 ) >/dev/null 2>&1 & echo $! ); sleep 0.4
-jq -nc --arg k "$OH_TMUX_SOCKET" --arg kp "$kp" --arg p "${ki%%$'\t'*}" --arg c "$DEAD" \
+jq -nc --arg k "$OH_KITTY_ADDRESS" --arg kp "$kp" --arg p "${ki%%$'\t'*}" --arg c "$DEAD" \
   '{agents:[{name:"orchestrator", pane:$kp, socket:$k, pane_pid:$p, pane_started:"Mon Jan  1 00:00:00 2001", opencode_pid:$c, opencode_started:"Mon Jan  1 00:00:00 2001", name_full:"two-orchestrator"}]}' > "$H/two/$T_STATE/team.json"
 jq -nc '{session_id:"sess-home-old", source:"spawned"}' > "$H/two/$T_STATE/team/orchestrator/session.json"
 TP=$(live_pid "$T2")
-jq -nc --arg k "$OH_TMUX_SOCKET" --arg kp "$kp" --arg p "${ki%%$'\t'*}" --arg s "${ki#*$'\t'}" --arg c "$TP" --arg cs "$(oh_lstart "$TP")" \
+jq -nc --arg k "$OH_KITTY_ADDRESS" --arg kp "$kp" --arg p "${ki%%$'\t'*}" --arg s "${ki#*$'\t'}" --arg c "$TP" --arg cs "$(oh_lstart "$TP")" \
   '{agents:[{name:"orchestrator", pane:$kp, socket:$k, pane_pid:$p, pane_started:$s, opencode_pid:$c, opencode_started:$cs, name_full:"two-orchestrator"},
             {name:"impl", pane:$kp, socket:$k, pane_pid:$p, pane_started:$s}]}' > "$T2/$T_STATE/team.json"
-jq -nc --arg k "$OH_TMUX_SOCKET" --arg kp "$kp" --arg p "${ki%%$'\t'*}" --arg s "${ki#*$'\t'}" \
+jq -nc --arg k "$OH_KITTY_ADDRESS" --arg kp "$kp" --arg p "${ki%%$'\t'*}" --arg s "${ki#*$'\t'}" \
   '{agents:[{name:"orchestrator", pane:$kp, socket:$k, pane_pid:$p, pane_started:$s}]}' > "$T3/$T_STATE/team.json"
 ts() { hub status two --json | jq -r "$1"; }
 assert_eq "a live orchestrator in a worktree wins over a stale one in the home: running" "$(ts '.projects[0].orchestrator.state')" "running"
@@ -163,10 +163,10 @@ kill "$TP" 2>/dev/null
 # ---- an agent name used in two team roots of one project: told apart by the root ----
 mk dup; hub add dup --home dup >/dev/null
 DW="$H/dup-wt"; git -C "$H/dup" worktree add -q "$DW" -b dup-team; DW=$(cd "$DW" && pwd -P); mkdir -p "$DW/$T_STATE" "$H/dup/$T_STATE"
-pb=$(oh_tmux new-window -d -P -F '#{pane_id}' -t keep: -n twin 'sleep 600'); pbi=$(oh_pane_identity "$OH_TMUX_SOCKET" "$pb")
+pb=$(t_window keep twin 'sleep 600'); pbi=$(oh_pane_identity "$OH_KITTY_ADDRESS" "$pb")
 for pair in "$H/dup:$kp:${ki%%$'\t'*}:${ki#*$'\t'}" "$DW:$pb:${pbi%%$'\t'*}:${pbi#*$'\t'}"; do
   IFS=: read -r droot dpane dpp dps <<< "$pair"
-  jq -nc --arg k "$OH_TMUX_SOCKET" --arg p "$dpane" --arg pp "$dpp" --arg ps "$dps" '{agents:[{name:"impl", pane:$p, socket:$k, pane_pid:$pp, pane_started:$ps}]}' > "$droot/$T_STATE/team.json"
+  jq -nc --arg k "$OH_KITTY_ADDRESS" --arg p "$dpane" --arg pp "$dpp" --arg ps "$dps" '{agents:[{name:"impl", pane:$p, socket:$k, pane_pid:$pp, pane_started:$ps}]}' > "$droot/$T_STATE/team.json"
 done
 ds() { hub status dup --json | jq -r "$1"; }
 assert_eq "the name is listed once per root, each with its root" "$(ds '.projects[0].agents | map(.worktree) | sort | join(",")')" "$(printf '%s\n%s' "$H/dup" "$DW" | sort | tr '\n' ',' | sed 's/,$//')"
@@ -180,22 +180,23 @@ assert_contains "a dialog for name@root reads that root's pane" "$(cat "$T_TMP/d
 hub dialog dup "impl@$H/dup" >/dev/null 2>"$T_TMP/d2.err"
 assert_contains "...and the other root's pane for the other" "$(cat "$T_TMP/d2.err")" "pane $kp"
 hub dialog dup "impl@$H/nowhere" >/dev/null 2>"$T_TMP/d3.err"; assert_status "a root the name is not in is not found" $? 2
-oh_tmux kill-pane -t "$pb" 2>/dev/null; sleep 0.5
+kitty @ --to "$OH_KITTY_ADDRESS" close-window --match "id:$pb" 2>/dev/null; sleep 0.5
 assert_contains "the plain status names the root of a stopped one of two same-named agents" "$(hub status dup)" "impl@$DW stopped"
 
 # ---- oh-hub run reaches an orchestrator registered only in a worktree: its pane is read from that root's team.json ----
 mk wr; hub add wr --home wr >/dev/null
 WR="$H/wr-wt"; git -C "$H/wr" worktree add -q "$WR" -b wr-team; WR=$(cd "$WR" && pwd -P); mkdir -p "$WR/$T_STATE/team/orchestrator"
 SB="$T_TMP/b.sock"
-WRPANE=$(env -u OPENHOUSE_HOME tmux -S "$SB" new-session -d -x 200 -y 56 -P -F '#{pane_id}' -s wrb -c "$WR" -e "OH_FAKE_OPENCODE=idle" 'exec opencode') || WRPANE=""
-t_track "$(tmux -S "$SB" display -p '#{pid}')"
+env -u OPENHOUSE_HOME kitty --detach --start-as=hidden --listen-on unix:"$SB" >/dev/null 2>&1
+for i in $(seq 1 40); do kitty @ --to "unix:$SB" ls >/dev/null 2>&1 && break; sleep 0.5; done
+WRPANE=$(kitty @ --to "unix:$SB" launch --type tab --tab-title wrb --title wrb --cwd "$WR" --env OH_FAKE_OPENCODE=idle -- bash -c 'exec opencode') || WRPANE=""
 ( exec -a opencode sleep 300 ) >/dev/null 2>&1 & WRC=$!; disown "$WRC"; t_track "$WRC"; sleep 0.3
-wi=$(oh_pane_identity "$SB" "$WRPANE")
-jq -nc --arg k "$SB" --arg p "$WRPANE" --arg pp "${wi%%$'\t'*}" --arg ps "${wi#*$'\t'}" --arg c "$WRC" --arg cs "$(oh_lstart "$WRC")" \
+wi=$(oh_pane_identity "unix:$SB" "$WRPANE")
+jq -nc --arg k "unix:$SB" --arg p "$WRPANE" --arg pp "${wi%%$'\t'*}" --arg ps "${wi#*$'\t'}" --arg c "$WRC" --arg cs "$(oh_lstart "$WRC")" \
   '{agents:[{name:"orchestrator", pane:$p, socket:$k, pane_pid:$pp, pane_started:$ps, opencode_pid:$c, opencode_started:$cs, name_full:"wr-orchestrator"}]}' > "$WR/$T_STATE/team.json"
 jq -nc '{session_id:"sess-wr", source:"spawned"}' > "$WR/$T_STATE/team/orchestrator/session.json"
 wt1=$(hub task wr --text "Work the queue"); wt1=${wt1%%$'\t'*}
 rp=$(hub run wr overnight "$wt1" --still 2 --max-wait 15 2>"$T_TMP/r.err"); assert_status "run overnight for an orchestrator registered in a worktree" $? 0
-assert_eq "...typed into its pane, on its own server" "$rp" "$WRPANE"
-assert_contains "...the fixed line" "$(tmux -S "$SB" capture-pane -p -J -S - -t "$WRPANE")" "GOT: /$T_PLUGIN:overnight Task $wt1"
+assert_eq "...typed into its pane, on its own instance" "$rp" "$WRPANE"
+assert_contains "...the fixed line" "$(kitty @ --to "unix:$SB" get-text --ansi --extent all --match "id:$WRPANE" | oh_pane_clean)" "GOT: /$T_PLUGIN:overnight Task $wt1"
 t_done

@@ -7,9 +7,9 @@
 . "$OH_REPO_ROOT/bin/oh-lib.sh"
 t_setup
 eval "$(sed -n '/^hung_try() {/,/^}/p' "$OH_REPO_ROOT/bin/oh-hub")"
-env -u OPENHOUSE_HOME tmux -S "$OH_TMUX_SOCKET" new-session -d -s keep 'sleep 600'
-PANE=$(oh_tmux new-window -d -P -F '#{pane_id}' -t keep: -n w "exec bash -c \"cat '$OH_REPO_ROOT/tests/fixtures/working/06-working-7s.ansi'; exec -a claude sleep 600\""); sleep 1
-ident=$(oh_pane_identity "$OH_TMUX_SOCKET" "$PANE"); PID=${ident%%$'\t'*}; STARTED=${ident#*$'\t'}; t_track "$PID"
+t_keep_tab keep
+PANE=$(t_window keep w "cat \"$OH_REPO_ROOT/tests/fixtures/working/06-working-7s.ansi\"; exec -a opencode sleep 600"); sleep 1
+ident=$(oh_pane_identity "$OH_KITTY_ADDRESS" "$PANE"); PID=${ident%%$'\t'*}; STARTED=${ident#*$'\t'}; t_track "$PID"
 RJ="$T_TMP/recovery.jsonl"; : > "$RJ"
 begin() {  # a beat: its clock, caps and the state last beat saw (the working line unchanged since 16 minutes ago)
   now=$(date +%s); since=$((now - 86400)); starts=0; max=10; rjf="$RJ"; newhs='{}'; newrec=""; actions='[]'; blocked='[]'
@@ -17,17 +17,17 @@ begin() {  # a beat: its clock, caps and the state last beat saw (the working li
 }
 CALLS=0; RC=3
 oh_stop_hung() { CALLS=$((CALLS + 1)); return "$RC"; }
-begin; hung_try beta agent impl tk "$OH_TMUX_SOCKET" "$PANE" "$PID" "$STARTED"
+begin; hung_try beta agent impl tk "$OH_KITTY_ADDRESS" "$PANE" "$PID" "$STARTED"
 assert_eq "a stop that did not take is tried once" "$CALLS" "1"
 assert_eq "...nothing was restarted" "$HUNG_STOPPED$(printf '%s' "$actions" | jq -r 'length')" "00"
 assert_eq "...it is blocked, for the owner" "$(printf '%s' "$blocked" | jq -r '[.[] | select(.action == "restart")][0].agents | join(",")')" "impl"
 assert_contains "...saying it did not stop" "$(printf '%s' "$blocked" | jq -r '.[0].reason')" "did not stop when asked"
 assert_eq "...and recorded, against the session" "$(printf '%s' "$newrec" | jq -s -r '[.[] | select(.action == "blocked-stop" and .item == "beta/impl")] | length')" "1"
 printf '%s' "$newrec" >> "$RJ"
-begin; hung_try beta agent impl tk "$OH_TMUX_SOCKET" "$PANE" "$PID" "$STARTED"
+begin; hung_try beta agent impl tk "$OH_KITTY_ADDRESS" "$PANE" "$PID" "$STARTED"
 assert_eq "the next beat does not try it again" "$CALLS" "1"
 assert_eq "...and says nothing new" "$(printf '%s' "$blocked" | jq -r 'length')$(printf '%s' "$newrec" | grep -c .)" "00"
 : > "$RJ"; jq -nc --argjson e "$(( $(date +%s) - 90000 ))" '{epoch:$e, action:"blocked-stop", item:"beta/impl"}' >> "$RJ"
-begin; hung_try beta agent impl tk "$OH_TMUX_SOCKET" "$PANE" "$PID" "$STARTED"
+begin; hung_try beta agent impl tk "$OH_KITTY_ADDRESS" "$PANE" "$PID" "$STARTED"
 assert_eq "after 24 hours it is tried again" "$CALLS" "2"
 t_done

@@ -202,7 +202,7 @@ LABEL="memory: the host drops while looking for a symlink"
 OH_FAKE_DOWN_ON="test -L" refused 5 memory testhost "$r/mem" "$T_TMP/rmem"
 
 # ---- start-agent: the remote's own oh-spawn, in the resolved mode, never bypass --------------------------------------------
-env -u OPENHOUSE_HOME tmux -S "$OH_TMUX_SOCKET" new-session -d -s keep 'sleep 600'
+t_keep_tab keep
 sync check testhost --min-gb 0 --plugin-version "$PV" >/dev/null
 rra=$(t_repo remote-agent); mkdir -p "$rra/$T_STATE/team/impl1"; echo role > "$rra/$T_STATE/team/impl1/role.md"; echo rules > "$rra/$T_STATE/team/impl1/RULES.md"
 SA=(start-agent testhost "$rra" impl1 --model 'opus[1m]' --effort medium --mode auto)
@@ -212,17 +212,16 @@ for RSH in /bin/bash /bin/zsh; do
   mkdir -p "$rra/$T_STATE/team/$ag"; echo role > "$rra/$T_STATE/team/$ag/role.md"; echo rules > "$rra/$T_STATE/team/$ag/RULES.md"
   : > "$OH_FAKE_LOG"; out=$(SHELL=$RSH sync start-agent testhost "$rra" "$ag" --model 'opus[1m]' --effort medium --mode auto 2>"$T_TMP/err"); rc=$?
   assert_status "start-agent runs the remote's oh-spawn ($RSH)" $rc 0
-  pane=$(printf '%s\n' "$out" | grep -E '^%[0-9]+$' | tail -1); [ -n "$pane" ] && ok "...and prints the new pane" || bad "no pane in: $out"
+  pane=$(printf '%s\n' "$out" | grep -E '^[0-9]+$' | tail -1); [ -n "$pane" ] && ok "...and prints the new pane" || bad "no pane in: $out"
   log=$(cat "$OH_FAKE_LOG"); sl=$(grep 'oh-spawn' "$OH_FAKE_LOG" | head -1)   # the oh-spawn call's own line: the remain-on-exit call carries the same PATH text
   assert_contains "...by the absolute install path check recorded" "$sl" "$OH_REPO_ROOT/bin/oh-spawn"
   assert_contains "...under the remote's shell" "$sl" " -c "
-  assert_contains "...with an explicit PATH carrying tmux's home directory" "$sl" '\$PATH:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin'
+  assert_contains "...with an explicit PATH carrying kitty's home directory" "$sl" '\$PATH:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin'
   assert_contains "...the project is the remote root" "$sl" "OH_PROJECT=$rra"
   assert_contains "...the role and rules are the remote copies under the remote root" "$sl" "--role\\ $rra/$T_STATE/team/$ag/role.md"
   assert_contains "......rules" "$sl" "--rules\\ $rra/$T_STATE/team/$ag/RULES.md"
   assert_contains "...the model is quoted: [ ] is a glob in some shells" "$sl" 'opus\\\[1m\\\]'
   assert_contains "...in the mode it was given" "$sl" "--mode\\ auto"
-  [ -z "$pane" ] || assert_eq "...and the new window stays after its process exits, so a start that dies shows its error" "$(tmux -S "$OH_TMUX_SOCKET" show-options -w -v -t "$pane" remain-on-exit 2>&1)" "on"
 done
 # a worktree: created on its branch by the remote oh-spawn, the agent runs in it
 ag=impl2; mkdir -p "$rra/$T_STATE/team/$ag"; echo role > "$rra/$T_STATE/team/$ag/role.md"; echo rules > "$rra/$T_STATE/team/$ag/RULES.md"
@@ -230,8 +229,8 @@ ag=impl2; mkdir -p "$rra/$T_STATE/team/$ag"; echo role > "$rra/$T_STATE/team/$ag
 out=$(SHELL=/bin/bash sync start-agent testhost "$rra" "$ag" --model m --effort medium --mode auto --worktree "$T_TMP/wt-agent" --branch feat/wt --base main 2>&1); assert_status "start-agent with a worktree" $? 0
 assert_contains "...reached the remote oh-spawn: --worktree" "$(grep 'oh-spawn' "$OH_FAKE_LOG" | head -1)" "--worktree\\ $T_TMP/wt-agent"
 assert_eq "...the worktree exists on its branch" "$(git -C "$T_TMP/wt-agent" rev-parse --abbrev-ref HEAD 2>&1)" "feat/wt"
-wpane=$(printf '%s\n' "$out" | grep -E '^%[0-9]+$' | tail -1)
-assert_eq "...the agent's pane runs in it" "$(cd "$(tmux -S "$OH_TMUX_SOCKET" display-message -p -t "$wpane" '#{pane_current_path}' 2>/dev/null)" 2>/dev/null && pwd -P)" "$(cd "$T_TMP/wt-agent" && pwd -P)"
+wpane=$(printf '%s\n' "$out" | grep -E '^[0-9]+$' | tail -1)
+assert_eq "...the agent's pane runs in it" "$(oh_window_cwd "" "$wpane")" "$(cd "$T_TMP/wt-agent" && pwd -P)"
 n=$(wc -l < "$OH_FAKE_LOG")
 sync "${SA[@]:0:4}" --model m --effort low --mode bypassPermissions >"$T_TMP/out" 2>"$T_TMP/err"; assert_status "start-agent --mode bypassPermissions is refused" $? 4
 assert_contains "...saying why" "$(cat "$T_TMP/err")" "never starts bypassPermissions"

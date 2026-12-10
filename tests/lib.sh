@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared test helpers. Every test runs in its own scratch dirs and its own tmux server.
+# Shared test helpers. Every test runs in its own scratch dirs and its own kitty instance.
 set -u
 OH_REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 # PATH: the fake opencode first, so no test can start a real one; then this repo's bin; then the caller's PATH without any other plugin's
@@ -124,7 +124,7 @@ t_sweep_stale() {  # a run killed outright ran no teardown: the next t_setup fin
     [ -n "$p" ] && [ -n "$s" ] || continue      # an owner it cannot judge is treated as alive
     t_same "$p" "$s" && continue                # its test is still running
     t_reap "$d"                                 # by recorded pid and start time only: no group, no pattern
-    [ -S "$d/tmux.sock" ] && tmux -S "$d/tmux.sock" kill-server 2>/dev/null
+    [ -S "$d/kitty.sock" ] && pkill -f 'listen-on unix:'"$d/kitty.sock" 2>/dev/null
     t_remove_dirs "$d"
     rm -rf -- "$d" && echo "  (finished a stopped run's leftovers: $d)" >&2
   done
@@ -142,20 +142,22 @@ t_allowlist_env() {
     esac
   done
 }
-# The test tmux server's socket is <TMPDIR>/hhtest.XXXXXX/tmux.sock, and a unix socket path holds at most 103 characters on macOS: past
-# that no tmux server starts and the hub, spawn and rotate tests fail as "unknown" or exit 2 with nothing wrong in the code.
+# The test kitty instance's socket is <TMPDIR>/hhtest.XXXXXX/kitty.sock, and a unix socket path holds at most 103 characters on macOS: past
+# that no kitty instance starts and the hub, spawn and rotate tests fail as "unknown" or exit 2 with nothing wrong in the code.
 t_check_socket_path() {
   local base n
   base=$(cd -P "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P) || base=${TMPDIR:-/tmp}
   n=$(( ${#base} + ${#T_SOCKET_TAIL} ))
   if [ "$n" -gt 103 ]; then
-    echo "tests: TMPDIR is too long: the test tmux socket would be $n characters ($base$T_SOCKET_TAIL), over the 103 a socket path may have. Set a shorter one: at most 79 characters once resolved (/tmp is /private/tmp, 12), for example mkdir -p /tmp/oh-test && TMPDIR=/tmp/oh-test" >&2
+    echo "tests: TMPDIR is too long: the test kitty socket would be $n characters ($base$T_SOCKET_TAIL), over the 103 a socket path may have. Set a shorter one: at most 79 characters once resolved (/tmp is /private/tmp, 12), for example mkdir -p /tmp/oh-test && TMPDIR=/tmp/oh-test" >&2
     exit 2
   fi
 }
-T_SOCKET_TAIL="/hhtest.XXXXXX/tmux.sock"
+T_SOCKET_TAIL="/hhtest.XXXXXX/kitty.sock"
 t_setup() {
   local base; T_TMP=""
+  # a sane locale for the whole run: perl, ps and friends in the harness must not fall back to a fallback or warn on an unsupported one
+  export LC_ALL=C
   t_allowlist_env
   # the run folder is made under a TMPDIR that exists and holds it, and is checked to be exactly that: a failed mktemp must never leave T_TMP
   # as the current folder, which the teardown would then remove
@@ -167,11 +169,21 @@ t_setup() {
   case "$T_TMP" in "$base"/hhtest.??????) [ -d "$T_TMP" ] ;; *) false ;; esac || { T_TMP=""; echo "tests: the run folder is not a hhtest.XXXXXX folder directly under TMPDIR=$base" >&2; exit 2; }
   printf '%s\t%s\n' "$$" "$(t_lstart $$)" > "$T_TMP/run.owner"
   export OPENHOUSE_HOME="$T_TMP/home"; mkdir -p "$OPENHOUSE_HOME"
-  export OH_TMUX_SOCKET="$T_TMP/tmux.sock"
+  export OH_KITTY_ADDRESS="unix:$T_TMP/kitty.sock"
   # opencode's settings are the run's own, never the machine's: the user's, through OPENCODE_CONFIG_DIR
   export OPENCODE_CONFIG_DIR="$T_TMP/opencode-config"; mkdir -p "$OPENCODE_CONFIG_DIR"
 # a scratch opencode state dir: the fake session list and the sqlite the library reads, both under the run folder
 export OPENCODE_STATE_DIR="$T_TMP/opencode-state"; mkdir -p "$OPENCODE_STATE_DIR"
+
+  # a private, hidden kitty instance: the test windows run inside it, never in the owner's kitty. The instance starts WITHOUT
+  # the machine home (a test pane that has it got it from oh-spawn), and is killed by t_teardown.
+  env -u OPENHOUSE_HOME OH_FAKE_MODE_FILE="$OPENHOUSE_HOME/test-fake-mode" kitty --detach --start-as=hidden --listen-on unix:"$T_TMP/kitty.sock" >/dev/null 2>&1
+  local i
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    kitty @ --to "$OH_KITTY_ADDRESS" ls >/dev/null 2>&1 && break
+    sleep 0.5
+  done
+  kitty @ --to "$OH_KITTY_ADDRESS" ls >/dev/null 2>&1 || { echo "tests: the private kitty instance did not come up (is kitty installed and allow_remote_control set in its config?)" >&2; exit 2; }
 
   export OH_SLOT_LOCAL=1   # no test meets the machine's real slot folder
   trap t_teardown EXIT
@@ -183,7 +195,7 @@ t_teardown() {  # idempotent: called by the trap and by tests that end explicitl
   case "${T_TMP##*/}" in hhtest.??????) [ -d "$T_TMP" ] && [ ! -L "$T_TMP" ] && [ -O "$T_TMP" ] && [ -f "$T_TMP/run.owner" ] ;; *) false ;; esac || {
     echo "tests: not removing $T_TMP: it is not a run folder (a real folder of yours, named hhtest.XXXXXX, holding run.owner)" >&2; T_TMP=""; return 0; }
   t_reap_groups "$T_TMP"; t_reap "$T_TMP"
-  tmux -S "$OH_TMUX_SOCKET" kill-server 2>/dev/null || true
+  [ -S "$T_TMP/kitty.sock" ] && pkill -f 'listen-on unix:'"$T_TMP/kitty.sock" 2>/dev/null || true
   t_remove_dirs "$T_TMP"
   rm -rf -- "${T_TMP:?}"; T_TMP=""
 }
@@ -265,7 +277,7 @@ t_env_probe() {  # t_env_probe <NAME=value> [argument]...: the arguments become 
 # it. Launched as `[VAR=x] node <script> <command>...`, it is an opencode whose launch environment ps -E can show. Prints its path.
 t_node_opencode() {
   local d e; d=$(mktemp -d "$T_TMP/ncl.XXXXXX") || return 1
-  e=$(jq -nc --arg PATH "$PATH" --arg HOME "$HOME" --arg OPENHOUSE_HOME "${OPENHOUSE_HOME:-}" --arg OH_TMUX_SOCKET "${OH_TMUX_SOCKET:-}" --arg OPENCODE_CONFIG_DIR "${OPENCODE_CONFIG_DIR:-}" '$ARGS.named')
+  e=$(jq -nc --arg PATH "$PATH" --arg HOME "$HOME" --arg OPENHOUSE_HOME "${OPENHOUSE_HOME:-}" --arg OH_KITTY_ADDRESS "${OH_KITTY_ADDRESS:-}" --arg OPENCODE_CONFIG_DIR "${OPENCODE_CONFIG_DIR:-}" '$ARGS.named')
   if [ -n "${2:-}" ]; then
     printf 'const { spawnSync } = require("child_process")\nconst env = Object.assign({}, %s, process.env)\nspawnSync(%s, ["self", "--name", "hub"], { cwd: %s, stdio: "ignore", env })\nconst r = spawnSync(process.argv[2], process.argv.slice(3), { cwd: %s, stdio: "inherit", env })\nprocess.exit(r.status === null ? 1 : r.status)\n' "$e" "\"$2\"" "\"$1\"" "\"$1\"" > "$d/opencode"
   else
@@ -301,6 +313,16 @@ PY
   export OH_FAKE_OPENCODE_SESSIONS="$sessions"
   printf '%s\n' "$sid"
 }
+
+# t_keep_tab <title>: a tab holding a sleeping window, so windows opened beside it stay grouped (kitty's keep tab)
+t_keep_tab() { kitty @ --to "$OH_KITTY_ADDRESS" launch --type tab --tab-title "$1" --title "$1" --cwd "$PWD" -- bash -c 'sleep 600' >/dev/null; }
+t_window() { kitty @ --to "$OH_KITTY_ADDRESS" launch --match "title:$1" --title "$2" --cwd "$PWD" -- bash -c "$3"; }   # t_window <tab title> <window title> [cmd]: a window in that tab, printed window id
+t_first_window_in() { kitty @ --to "$OH_KITTY_ADDRESS" ls | jq -r --arg t "$1" '[.[].tabs[] | select(.title == $t)][0].windows[0].id // empty'; }
+# t_screen <window id>: the pane's cleaned screen plus scrollback (kitty get-text --ansi --extent all)
+t_screen() { kitty @ --to "$OH_KITTY_ADDRESS" get-text --ansi --extent all --match "id:$1" 2>/dev/null | oh_pane_clean; }
+
+# t_window_titles: every window's title in the private instance (kitty ls)
+t_window_titles() { kitty @ --to "$OH_KITTY_ADDRESS" ls | jq -r '.[].tabs[].windows[].title'; }
 
 ok()   { printf '  ok   %s\n' "$1"; }
 bad()  { printf '  FAIL %s\n' "$1"; FAILS=$((FAILS + 1)); }

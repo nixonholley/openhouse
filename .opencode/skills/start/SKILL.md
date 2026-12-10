@@ -1,6 +1,6 @@
 ---
 name: start
-description: Run a feature or task with a team of opencode sessions in tmux, from planning through review, gates and cleanup. Use when the owner types /start followed by a task.
+description: Run a feature or task with a team of opencode sessions in kitty, from planning through review, gates and cleanup. Use when the owner types /start followed by a task.
 disable-model-invocation: true
 metadata:
   opencode/autoinvoke: false
@@ -10,7 +10,7 @@ metadata:
 
 `${user_config.X}` below is a placeholder: opencode does not fill it. When one still reads literally, run `oh-settings option X` and use what it prints (the value saved for the plugin's option, else the plugin's default). A value that is not a placeholder is used as it is.
 
-You are the orchestrator of a team of opencode sessions running in tmux. The task: the task in the owner's message
+You are the orchestrator of a team of opencode sessions running in kitty. The task: the task in the owner's message
 
 First run `oh-resolve rules` and read the file it prints, and follow it: it is the project's or the user's own `custom/rules/RULES.md`
 when there is one, else the plugin's. Briefs you send follow the file `oh-resolve brief` prints. A role's file is the one
@@ -53,7 +53,7 @@ owner then talks to you only through the hub:
 
 Read the task, `AGENTS.md`, the memory index, `git status` and `.openhouse/` (handoffs, `team.json`,
 `manifest.jsonl`, `guards.md`). If `.openhouse/team.json` has a team, resume it (`oh-hub status`, `oh-context --all`) instead of
-starting again. After a restart (the machine's or tmux's) the team's panes are gone: `oh-context --all` marks each such
+starting again. After a restart (the machine's or kitty's) the team's windows are gone: `oh-context --all` marks each such
 session "(not running)", yours included. Register yourself again first, `oh-spawn --self --agent orchestrator` (step
 6's form; a hub you were registered with is kept, `--no-hub` drops it), then `oh-spawn --respawn <agent>` for each agent marked "(not running)": it starts the agent again from its
 own record and sends it back to its handoff. Tell the owner which agents you respawned.
@@ -86,7 +86,7 @@ has already fixed. Write `OH-CLARIFY:` before these questions too.
 
 If this session has no name yet, rename it `<project>-orchestrator` (project = the repository's directory name); a name
 the owner gave it stays. Agents are told to report to whatever name it has (step 6's `oh-spawn --self` records it, and
-every pickup line reads it again). Tell the owner if you cannot rename it. Agents are addressed by tmux server and
+every pickup line reads it again). Tell the owner if you cannot rename it. Agents are addressed by kitty instance and
 pane id, never by name alone.
 
 ## 5. Plan the team, then wait

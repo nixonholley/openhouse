@@ -5,13 +5,13 @@
 . "$OH_REPO_ROOT/bin/oh-lib.sh"
 t_setup
 r=$(t_repo proj); cd "$r" || exit 2
-env -u OPENHOUSE_HOME tmux -S "$OH_TMUX_SOCKET" new-session -d -s keep 'sleep 600'
+t_keep_tab keep
 echo role > "$T_TMP/impl.md"; echo rules > "$T_TMP/RULES.md"
 spawn() { oh-spawn --agent "$1" --role "$T_TMP/impl.md" --rules "$T_TMP/RULES.md" --model sonnet --effort medium --mode auto --still 2 --max-wait 6 "${@:2}" 2>&1; }
 paneof() { jq -r --arg a "$1" '.agents[]|select(.name==$a).pane' $T_STATE/team.json; }
 inteam() { jq -r --arg a "$1" '[.agents[]? | select(.name == $a)] | length' $T_STATE/team.json; }
 regfiles() { local f n=0; for f in "$(oh_registry_dir)"/*.json; do [ -f "$f" ] && [ "$(jq -r '.agent + "@" + .project' "$f")" = "$1@$r" ] && n=$((n + 1)); done; echo $n; }
-inmanifest() { oh-manifest list --kind tmux | jq -r --arg a "$1" 'select(.agent == $a) | .agent' | wc -l | tr -d ' '; }
+inmanifest() { oh-manifest list --kind kitty | jq -r --arg a "$1" 'select(.agent == $a) | .agent' | wc -l | tr -d ' '; }
 
 spawn gone >/dev/null; spawn live >/dev/null
 spawn wtagent --worktree "$T_TMP/proj-wt" --branch feat-wt --base main >/dev/null
@@ -22,7 +22,7 @@ oh-spawn --close live >/dev/null 2>"$T_TMP/e"; assert_status "a live pane is not
 assert_contains "...it says to end the agent first" "$(cat "$T_TMP/e")" "end it first"
 assert_eq "...and it is still in the team" "$(inteam live)" "1"
 
-oh_tmux kill-pane -t "$(paneof gone)"; sleep 1
+kitty @ --to "$OH_KITTY_ADDRESS" close-window --match "id:$(paneof gone)"; sleep 1
 out=$(oh-spawn --close gone 2>&1); assert_status "an agent whose pane is gone is closed" $? 0
 assert_contains "...and says so" "$out" "closed gone"
 assert_eq "...it is out of team.json" "$(inteam gone)" "0"
@@ -39,7 +39,7 @@ oh-spawn --close nobody >/dev/null 2>&1; assert_status "an unknown name" $? 2
 oh-spawn --close 'bad name;' >/dev/null 2>&1; assert_status "a bad name" $? 4
 
 # a worktree agent: the worktree and the branch stay
-oh_tmux kill-pane -t "$(paneof wtagent)"; sleep 1
+kitty @ --to "$OH_KITTY_ADDRESS" close-window --match "id:$(paneof wtagent)"; sleep 1
 oh-spawn --close wtagent >/dev/null 2>&1; assert_status "an agent with a worktree is closed" $? 0
 [ -d "$T_TMP/proj-wt" ] && ok "...its worktree stays" || bad "the worktree was removed"
 git -C "$r" rev-parse --verify -q feat-wt >/dev/null && ok "...and its branch" || bad "the branch was removed"
@@ -48,7 +48,7 @@ assert_eq "...its worktree is still on the manifest (cleanup owns it)" "$(oh-man
 # another project's registry file for an agent of the same name is not touched
 other=$(t_repo other)
 jq -nc --arg p "$other" '{project:$p, agent:"live", pane:"%77", socket:"/nonexistent", pane_pid:"1", pane_started:"x"}' > "$(oh_registry_dir)/other-project-live.json"
-oh_tmux kill-pane -t "$(paneof live)"; sleep 1
+kitty @ --to "$OH_KITTY_ADDRESS" close-window --match "id:$(paneof live)"; sleep 1
 oh-spawn --close live >/dev/null 2>&1; assert_status "an agent of the same name as another project's is closed" $? 0
 [ -f "$(oh_registry_dir)/other-project-live.json" ] && ok "...and the other project's registry file for its own is left alone" || bad "--close removed another project's registry file"
 rm -f "$(oh_registry_dir)/other-project-live.json"

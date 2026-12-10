@@ -11,7 +11,7 @@ locale -a 2>/dev/null | grep -qix "$LOC" || { echo "  SKIP the $LOC locale is no
 t_setup
 export LC_ALL=$LOC
 trim() { sed 's/^ *//;s/ *$//'; }
-env -u OPENHOUSE_HOME tmux -S "$OH_TMUX_SOCKET" new-session -d -s keep 'sleep 600'
+t_keep_tab keep
 sleep 300 >/dev/null 2>&1 & pold=$!; t_track "$pold"; sleep 2   # started at another second than p
 sleep 300 >/dev/null 2>&1 & p=$!; t_track "$p"
 C=$(LC_ALL=C /bin/ps -o lstart= -p "$p" | trim); L=$(/bin/ps -o lstart= -p "$p" | trim)
@@ -89,21 +89,21 @@ rec "$$" "$OTHER_L"; oh_lock_release "$LK" "$$"; assert_status "release refuses 
 rm -rf "$LK"
 
 echo "-- agents and panes recorded under the caller's locale (0.2.0) are still those"
-pane=$(oh_tmux list-panes -t keep -F '#{pane_id}' | head -1); ident=$(oh_pane_identity "$OH_TMUX_SOCKET" "$pane"); pp=${ident%%$'\t'*}
+pane=$(t_first_window_in keep); ident=$(oh_pane_identity "$OH_KITTY_ADDRESS" "$pane"); pp=${ident%%$'\t'*}
 ppC=$(LC_ALL=C /bin/ps -o lstart= -p "$pp" | trim); ppL=$(/bin/ps -o lstart= -p "$pp" | trim)
-oh_pane_is "$OH_TMUX_SOCKET" "$pane" "$pp" "$ppC"; assert_status "a pane recorded in C" $? 0
-oh_pane_is "$OH_TMUX_SOCKET" "$pane" "$pp" "$ppL"; assert_status "a pane recorded in the caller's locale" $? 0
-oh_pane_is "$OH_TMUX_SOCKET" "$pane" "$pp" "$FR"; assert_status "a pane recorded in a third locale's form reads as another pane" $? 1
-oh_pane_is "$OH_TMUX_SOCKET" "$pane" "$pp" "$OTHER_L"; assert_status "a pane recorded with another time" $? 1
-oh_recorded_pane_is "$OH_TMUX_SOCKET" "$pane" "$pp" "$ppL"; assert_status "oh_recorded_pane_is, caller's locale" $? 0
-oh_recorded_pane_is "$OH_TMUX_SOCKET" "$pane" "$pp" "$FR"; assert_status "oh_recorded_pane_is, third locale" $? 1
+oh_pane_is "$OH_KITTY_ADDRESS" "$pane" "$pp" "$ppC"; assert_status "a pane recorded in C" $? 0
+oh_pane_is "$OH_KITTY_ADDRESS" "$pane" "$pp" "$ppL"; assert_status "a pane recorded in the caller's locale" $? 0
+oh_pane_is "$OH_KITTY_ADDRESS" "$pane" "$pp" "$FR"; assert_status "a pane recorded in a third locale's form reads as another pane" $? 1
+oh_pane_is "$OH_KITTY_ADDRESS" "$pane" "$pp" "$OTHER_L"; assert_status "a pane recorded with another time" $? 1
+oh_recorded_pane_is "$OH_KITTY_ADDRESS" "$pane" "$pp" "$ppL"; assert_status "oh_recorded_pane_is, caller's locale" $? 0
+oh_recorded_pane_is "$OH_KITTY_ADDRESS" "$pane" "$pp" "$FR"; assert_status "oh_recorded_pane_is, third locale" $? 1
 ( exec -a opencode sleep 300 ) >/dev/null 2>&1 & cl=$!; t_track "$cl"; sleep 0.3
 clC=$(LC_ALL=C /bin/ps -o lstart= -p "$cl" | trim); clL=$(/bin/ps -o lstart= -p "$cl" | trim)
 oh_opencode_is "$cl" "$clC"; assert_status "an opencode recorded in C" $? 0
 oh_opencode_is "$cl" "$clL"; assert_status "an opencode recorded in the caller's locale" $? 0
 oh_opencode_is "$cl" "$FR"; assert_status "an opencode recorded in a third locale's form reads as gone" $? 1
 R="$T_TMP/proj"; mkdir -p "$R/$T_STATE"
-tj() { jq -nc --arg k "$OH_TMUX_SOCKET" --arg p "$pane" --arg pp "$pp" --arg ps "$1" --arg c "$cl" --arg cs "$2" \
+tj() { jq -nc --arg k "$OH_KITTY_ADDRESS" --arg p "$pane" --arg pp "$pp" --arg ps "$1" --arg c "$cl" --arg cs "$2" \
   '{agents:[{name:"impl", pane:$p, socket:$k, pane_pid:$pp, pane_started:$ps, opencode_pid:$c, opencode_started:$cs}]}' > "$R/$T_STATE/team.json"; }
 tj "$ppL" "$clL"; oh_team_agent_is "$R" impl; assert_status "an agent recorded by 0.2.0 (caller's locale) is running" $? 0
 tj "$ppC" "$clC"; oh_team_agent_is "$R" impl; assert_status "...recorded in C is running" $? 0

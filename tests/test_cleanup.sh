@@ -134,41 +134,46 @@ wait $P; rc=$?; cat "$T_TMP/procs.out"
 if [ "$rc" -ge 128 ]; then bad "the process section was stopped (exit $rc)"; else FAILS=$((FAILS + rc)); fi
 cd /
 
-# ---- tmux panes ----------------------------------------------------------------------------------------------------
+# ---- kitty panes --------------------------------------------------------------------------------------------------------
 r=$(t_repo panes); cd "$r" || exit 2
-S="$OH_TMUX_SOCKET"
-track_tmux() { t_track "$(tmux -S "$S" display-message -p '#{pid}')" "$(tmux -S "$S" display-message -p -t "$1" '#{pane_pid}')"; }   # its server and pane
-tmux -S "$S" new-session -d -s a 'sleep 300'; pa=$(tmux -S "$S" display-message -p -t a '#{pane_id}'); track_tmux a
-oh-manifest add tmux socket="$S" pane="$pa" agent=impl >/dev/null
-reg="$(oh_registry_dir)/$(oh_pane_key "$(cd "$(dirname "$S")" && pwd -P)/$(basename "$S")" "$pa").json"
+S="$OH_KITTY_ADDRESS"
+track_kitty() { t_track "$(kitty @ --to "$S" ls | jq -r --arg n "$1" '[.[].tabs[].windows[] | select((.id|tostring) == $n)][0].pid')"; }
+pa=$(kitty @ --to "$S" launch --type tab --tab-title a --title a -- bash -c 'sleep 300'); track_kitty "$pa"
+oh-manifest add kitty socket="$S" pane="$pa" agent=impl >/dev/null
+reg="$(oh_registry_dir)/$(oh_pane_key "$S" "$pa").json"
 mkdir -p "$(dirname "$reg")"; echo '{}' > "$reg"
-tmux -S "$S" new-session -d -s b 'sleep 300'; pb=$(tmux -S "$S" display-message -p -t b '#{pane_id}'); track_tmux b
-oh-manifest add tmux socket="$S" pane="$pb" agent=rev >/dev/null
-tmux -S "$S" kill-session -t b
-out=$(oh-cleanup --disk); tmux -S "$S" has-session -t a 2>/dev/null && ok "--disk kills no pane" || bad "--disk killed a pane"
+pb=$(kitty @ --to "$S" launch --type tab --tab-title b --title b -- bash -c 'sleep 300'); track_kitty "$pb"
+oh-manifest add kitty socket="$S" pane="$pb" agent=rev >/dev/null
+kitty @ --to "$S" close-window --match "id:$pb"   # the pane is already gone
+out=$(oh-cleanup --disk); oh_pane_exists "$S" "$pa" >/dev/null && ok "--disk kills no pane" || bad "--disk killed a pane"
 out=$(oh-cleanup --finish); assert_status "--finish with panes" $? 0
-tmux -S "$S" has-session -t a 2>/dev/null && bad "the recorded pane is still there" || ok "the recorded pane is killed"
+oh_pane_exists "$S" "$pa" >/dev/null && bad "the recorded pane is still there" || ok "the recorded pane is killed"
 [ ! -e "$reg" ] && ok "...and its registry entry removed" || bad "its registry entry is left"
-assert_contains "a pane already gone is dropped" "$out" "removed tmux $pb by=owner (pane already gone)"
-# a new server hands out the same pane id: the pane is somebody else's
-tmux -S "$S" kill-server 2>/dev/null; sleep 0.5
-tmux -S "$S" new-session -d -s c 'sleep 300'; pc=$(tmux -S "$S" display-message -p -t c '#{pane_id}'); track_tmux c
-oh-manifest add tmux socket="$S" pane="$pc" agent=impl >/dev/null
-tmux -S "$S" kill-server 2>/dev/null; sleep 0.5
-tmux -S "$S" new-session -d -s d 'sleep 300'; pd=$(tmux -S "$S" display-message -p -t d '#{pane_id}'); track_tmux d
-assert_eq "the new server reused the pane id" "$pd" "$pc"
+assert_contains "a pane already gone is dropped" "$out" "removed kitty $pb by=owner (pane already gone)"
+# a new instance hands out the same pane id: the pane is somebody else's
+pkill -f "listen-on unix:$T_TMP/kitty.sock" 2>/dev/null; sleep 0.5
+env -u OPENHOUSE_HOME kitty --detach --start-as=hidden --listen-on unix:"$T_TMP/kitty.sock" >/dev/null 2>&1
+for i in $(seq 1 40); do kitty @ --to "$S" ls >/dev/null 2>&1 && break; sleep 0.5; done
+pc=$(kitty @ --to "$S" launch --type tab --tab-title c --title c -- bash -c 'sleep 300'); track_kitty "$pc"
+oh-manifest add kitty socket="$S" pane="$pc" agent=impl >/dev/null
+pkill -f "listen-on unix:$T_TMP/kitty.sock" 2>/dev/null; sleep 0.5
+env -u OPENHOUSE_HOME kitty --detach --start-as=hidden --listen-on unix:"$T_TMP/kitty.sock" >/dev/null 2>&1
+for i in $(seq 1 40); do kitty @ --to "$S" ls >/dev/null 2>&1 && break; sleep 0.5; done
+pd=$(kitty @ --to "$S" launch --type tab --tab-title d --title d -- bash -c 'sleep 300'); track_kitty "$pd"
+assert_eq "the new instance reused the pane id" "$pd" "$pc"
 out=$(oh-cleanup --finish)
-tmux -S "$S" has-session -t d 2>/dev/null && ok "a pane that took a recorded id on a new server is left alone" || bad "killed another pane by a reused id"
-assert_contains "...and skipped" "$out" "skipped tmux $pc by=owner (pane is not the one recorded)"
-tmux -S "$S" kill-server 2>/dev/null; sleep 0.5
+oh_pane_exists "$S" "$pd" >/dev/null && ok "a pane that took a recorded id on a new instance is left alone" || bad "killed another pane by a reused id"
+assert_contains "...and skipped" "$out" "skipped kitty $pc by=owner (pane is not the one recorded)"
 # the caller's own pane is never killed
-po=$(tmux -S "$S" new-session -d -s o -P -F '#{pane_id}' "sleep 2; OH_PROJECT='$r' oh-cleanup --finish > '$T_TMP/own.out' 2>&1; sleep 300")
-track_tmux o
-oh-manifest add tmux socket="$S" pane="$po" agent=orch >/dev/null
+pkill -f "listen-on unix:$T_TMP/kitty.sock" 2>/dev/null; sleep 0.5
+env -u OPENHOUSE_HOME kitty --detach --start-as=hidden --listen-on unix:"$T_TMP/kitty.sock" >/dev/null 2>&1
+for i in $(seq 1 40); do kitty @ --to "$S" ls >/dev/null 2>&1 && break; sleep 0.5; done
+po=$(kitty @ --to "$S" launch --type tab --tab-title o --title o -- bash -c "sleep 2; OH_PROJECT='$r' oh-cleanup --finish > '$T_TMP/own.out' 2>&1; sleep 300")
+track_kitty "$po"
+oh-manifest add kitty socket="$S" pane="$po" agent=orch >/dev/null
 sleep 6
-tmux -S "$S" has-session -t o 2>/dev/null && ok "the caller's own pane is not killed" || bad "the cleanup killed its own pane"
-assert_contains "...and skipped" "$(cat "$T_TMP/own.out")" "skipped tmux $po by=owner (the caller's own pane)"
-tmux -S "$S" kill-server 2>/dev/null
+oh_pane_exists "$S" "$po" >/dev/null && ok "the caller's own pane is not killed" || bad "the cleanup killed its own pane"
+assert_contains "...and skipped" "$(cat "$T_TMP/own.out")" "skipped kitty $po by=owner (the caller's own pane)"
 cd /
 
 # ---- worktrees -----------------------------------------------------------------------------------------------------

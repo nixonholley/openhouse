@@ -12,16 +12,15 @@ mkdel() {  # mkdel <until>: the owner's delegate file, as root would have made i
 }
 DB=$(t_delegate_bin "$DF"); export PATH="$DB:$PATH"
 cp -R "$OH_REPO_ROOT/rules" "$T_TMP/rules"   # the scratch copy of bin/ finds the plugin's own rules one folder up
-env -u OPENHOUSE_HOME tmux -S "$OH_TMUX_SOCKET" new-session -d -s keep 'sleep 600'
+t_keep_tab keep
 hub() { (cd "$H" && "$DB/oh-hub" "$@"); }
-paneof() { oh_tmux list-panes -t "=$1" -F '#{pane_id}' | head -1; }
-screen() { oh_tmux capture-pane -p -J -S - -t "$(paneof "$1")"; }
+paneof() { kitty @ --to "$OH_KITTY_ADDRESS" ls | jq -r --arg t "$1" '[.[].tabs[] | select(.title == $t)][0].windows[0].id'; }
+screen() { t_screen "$(paneof "$1")"; }
 log() { cat "$P/rotate.log" 2>/dev/null; }
 rotated() { local i=0 n=$1; while [ "$(log | grep -c 'rotated hub')" -le "$n" ] && [ "$i" -lt 60 ]; do sleep 0.5; i=$((i + 1)); done; sleep 1; }
 assert_not() { case "$2" in *"$3"*) bad "$1" ;; *) ok "$1" ;; esac; }
 hub init >/dev/null
-oh_tmux set-environment -g OH_FAKE_OPENCODE hubself; oh_tmux set-environment -g OH_FAKE_HUBSELF 1; hub start >/dev/null 2>&1
-oh_tmux set-environment -g -u OH_FAKE_OPENCODE; oh_tmux set-environment -g -u OH_FAKE_HUBSELF
+printf 'hubself' > "$OPENHOUSE_HOME/test-fake-mode"; hub start >/dev/null 2>&1; rm -f "$OPENHOUSE_HOME/test-fake-mode"
 pane=$(paneof hub); i=0; while [ "$(jq -r '.pane // empty' "$P/hub.json" 2>/dev/null)" != "$pane" ] && [ "$i" -lt 20 ]; do sleep 0.5; i=$((i + 1)); done
 # the owner leaves now: the hub is in its pane and has recorded itself already (a stand-in whose environment cannot be read is refused while away)
 mkdel "$((NOW + 3600))"
@@ -59,9 +58,8 @@ rm -f "$DF"
 rm -f "$P/memory/hub-handoff.md"; asclaude
 assert_contains "not away: the custom template is used" "$(cat "$P/memory/hub-handoff.md" 2>/dev/null)" "CUSTOM-TEMPLATE"
 printf '# custom handoff\n\n## START HERE\nCUSTOM-TEMPLATE\n' > "$P/memory/hub-handoff.md"
-oh_tmux kill-session -t =hub; rm -f "$P/hub.json"   # the stand-in opencode above was this very session: forget it
-oh_tmux set-environment -g OH_FAKE_OPENCODE hubself; oh_tmux set-environment -g OH_FAKE_HUBSELF 1; hub start >/dev/null 2>&1
-oh_tmux set-environment -g -u OH_FAKE_OPENCODE; oh_tmux set-environment -g -u OH_FAKE_HUBSELF   # the hub in its pane again: the self calls above ran outside tmux
+kitty @ --to "$OH_KITTY_ADDRESS" close-tab --match "title:hub" 2>/dev/null; rm -f "$P/hub.json"   # the stand-in opencode above was this very session: forget it
+printf 'hubself' > "$OPENHOUSE_HOME/test-fake-mode"; hub start >/dev/null 2>&1; rm -f "$OPENHOUSE_HOME/test-fake-mode"   # the hub in its pane again: the self calls above ran outside kitty
 pane=$(paneof hub); i=0; while [ "$(jq -r '.pane // empty' "$P/hub.json" 2>/dev/null)" != "$pane" ] && [ "$i" -lt 20 ]; do sleep 0.5; i=$((i + 1)); done
 hub rotate --still 2 --settle 1 --max 30 >/dev/null 2>&1; rotated 1
 assert_contains "not away: the custom pickup line is typed" "$(screen hub)" "GOT: CUSTOM-PICKUP hub"

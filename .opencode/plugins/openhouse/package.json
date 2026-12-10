@@ -1,7 +1,7 @@
 {
   "name": "openhouse",
   "version": "0.6.0",
-  "description": "An agent hub for OpenCode: one hub session hands each task to that project's orchestrator, which runs a team of OpenCode sessions in tmux. Plan, build, review and test; pushes and spending stay with the owner.",
+  "description": "An agent hub for OpenCode: one hub tab hands each task to that project's orchestrator, which runs a team of OpenCode sessions in kitty tabs. Plan, build, review and test; pushes and spending stay with the owner.",
   "author": {
     "name": "Cleveland R&D"
   },

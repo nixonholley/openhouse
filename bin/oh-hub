@@ -1,7 +1,7 @@
 #!/bin/bash -p
 # The owner's hub: one opencode session in the owner's work folder that knows every project, hands each task to that
 # project's orchestrator, wakes an orchestrator a restart stopped and starts one where none is. It never reads or
-# changes a project's code: everything here is records, tmux and fixed lines. bash 3.2 compatible.
+# changes a project's code: everything here is records, kitty and fixed lines. bash 3.2 compatible.
 # The hub's state is <work folder>/.openhouse-hub/: projects.json, hub.json (the hub's own session), tasks.jsonl (the
 # ledger, one event per line), tasks/<id>.md (each task's text), memory/<project>.md (the hub's notes), panes/<project>.json
 # (an orchestrator this hub started, with the line it is to be sent and whether it was: kept until that session registers,
@@ -40,7 +40,7 @@ HUB_REPLIES="OH-CLARIFY OH-PLAN BLOCKED DONE BACK"
 HUB_ASKS="TASK OWNER HUB PROGRESS RESPAWN RESTART"
 USAGE="usage: oh-hub init
        oh-hub self [--name <session name>] [--window <tokens>]
-       oh-hub start                                   (no arguments: the hub itself, in a tmux session named after it)
+       oh-hub start                                   (no arguments: the hub itself, in a kitty tab named after it)
        oh-hub rotate [--still <s>] [--max <s>] [--settle <s>]   (the hub clears itself and picks up its handoff)
        oh-hub context [--window <tokens>]             (the hub's own context level)
        oh-hub discover
@@ -129,7 +129,7 @@ only_the_marked_hub() {  # only_the_marked_hub <hub root> <command word>
        return 0 ;;
   esac
 }
-# A project's name follows the agent-name rule (lower-case letters, digits, '_' and '-'): it becomes a tmux session, a
+# A project's name follows the agent-name rule (lower-case letters, digits, '_' and '-'): it becomes a kitty tab, a
 # task id and part of an orchestrator's session name.
 check_name() { oh_is_agent_name "$1" || oh_die 4 "a project name is lower-case letters, digits, '_' and '-': $1"; }
 hub_chosen_name() {  # hub_chosen_name <hub root>: the name in $OH_HUB_DIR/name, else hub; a value that is no name is refused, not skipped
@@ -138,16 +138,18 @@ hub_chosen_name() {  # hub_chosen_name <hub root>: the name in $OH_HUB_DIR/name,
   oh_is_agent_name "$n" || oh_die 4 "$1/$OH_HUB_DIR/name holds no usable name (lower-case letters, digits, '_' and '-'): run oh-hub name <name>"
   printf '%s\n' "$n"
 }
-away_start_line() {  # away_start_line <tmux word> <hub name> <hub root> <mcp allow> <session id or empty>: the hub's away start, from the items away-args prints
-  local kind rest line args=""
-  line="$1 new-session -s $(printf '%q' "$2") -c $(printf '%q' "$3")"
+away_start_line() {  # away_start_line <kitty word> <hub name> <hub root> <mcp allow> <session id or empty>: the hub's away start, from the items away-args prints
+  local kind rest line args="" set=""
+  line="$1 launch --type tab --tab-title $(printf '%q' "$2") --title $(printf '%q' "$2") --cwd $(printf '%q' "$3") --keep-focus"
   while IFS=' ' read -r kind rest; do
     case "$kind" in
-      env) line="$line -e $(printf '%s=%q' "${rest%%=*}" "${rest#*=}")" ;;
+      env) line="$line --env $(printf '%s=%q' "${rest%%=*}" "${rest#*=}")"; set="$set ${rest%%=*}" ;;
       arg) args="$args $(printf '%q' "$rest")" ;;
     esac
   done < <(oh_away_hub_items "$3" "$2" "$4" "$5" "$PLUGIN")
-  printf '%s opencode%s' "$line" "$args"
+  local v
+  for v in $OH_AWAY_VARS; do case " $set " in *" $v "*) ;; *) line="$line --env $v=" ;; esac; done
+  printf "%s -- bash -c '%s'" "$line" "exec opencode${args}"
 }
 LOCK=""
 lock() {  # lock <hub root>: the hub's one lock, around every write of projects.json and tasks.jsonl; released on exit
@@ -231,7 +233,7 @@ pending() {  # pending <hub root> <project>: 0 a pane this hub started is still 
 # It is the project's when its title is <project>-orchestrator or the name the team recorded, or when it sits in the
 # project's home with "orchestrator" in its title. This hub's own session and a pane this hub started are never it.
 live_orchestrator() {  # live_orchestrator <hub root> <project> <home> <recorded name>: prints "<pid> <name> <pane>", or fails
-  # opencode records no tmux pane for a session: the pid and pane in the print are always empty. Only a busy session
+  # opencode records no kitty window for a session: the pid and pane in the print are always empty. Only a busy session
   # counts: an ended conversation leaves a record, not a running orchestrator.
   local hub_name="$2" home="$3" recname="$4" pane skip sid r hubsid
   pane=""; skip=$(oh_json_get "$1/$OH_HUB_DIR/panes/$hub_name.json" .pane_pid 2>/dev/null)
@@ -251,27 +253,10 @@ live_orchestrator() {  # live_orchestrator <hub root> <project> <home> <recorded
   done
   return 1
 }
-# unreg_pane_ok <pane> <the session record's tmux value> <its pid>: 0 when the pane is on openhouse's own tmux server, is the very
-# pane the record of a session running outside openhouse names (session:@window.%pane), and that session's process runs inside it
-# (the pane's own process is the process or one of its ancestors). A pane id alone says nothing about which server it is on, and two
-# servers can both have a first pane named alike, so nothing is read from it or sent to it otherwise.
-unreg_pane_ok() {
-  local pp p i=0
-  [ -n "$1" ] && [ -n "$2" ] && [ "$(oh_tmux display-message -p -t "$1" '#{session_name}:#{window_id}.#{pane_id}' 2>/dev/null)" = "$2" ] || return 1
-  pp=$(oh_tmux display-message -p -t "$1" '#{pane_pid}' 2>/dev/null); oh_is_number "$pp" && oh_is_number "${3:-}" || return 1
-  p=$3
-  while [ "$p" -gt 1 ] 2>/dev/null && [ "$i" -lt 64 ]; do
-    [ "$p" = "$pp" ] && return 0
-    p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' '); i=$((i + 1))
-  done
-  return 1
-}
-# orch_state <hub root> <project> <home>: sets O_AGENT, O_NAME, O_SID, O_STATE (running, stopped, unknown, none, resumable (no record, but a transcript), or
-# unregistered: a live session outside openhouse, with O_PID and O_PANE), and O_QUESTION (true when a dialog waits on the
-# screen of a running orchestrator's pane).
+# screen of a running orchestrator's window).
 orch_state() {
   local entry="" l r
-  O_AGENT=""; O_CPID=""; O_CSTART=""; O_NAME=""; O_SID=""; O_STATE=none; O_PID=""; O_PANE=""; O_SOCKET=""; O_TMUX=""; O_QUESTION=false; O_ROOT=$3
+  O_AGENT=""; O_CPID=""; O_CSTART=""; O_NAME=""; O_SID=""; O_STATE=none; O_PID=""; O_PANE=""; O_SOCKET=""; O_QUESTION=false; O_ROOT=$3
   # the team roots, read once per call and kept for the caller (status uses them for the agents and their levels)
   O_ROOTS=(); while IFS= read -r r; do O_ROOTS+=("$r"); done < <(oh_team_roots "$3")
   # the --self orchestrator's entry: the first team root (the home, then each worktree with a team) whose entry is running; failing that the
@@ -300,7 +285,7 @@ orch_state() {
   fi
   case "$O_STATE" in none|stopped)
     if l=$(live_orchestrator "$1" "$2" "$3" "$O_NAME"); then
-      O_STATE=unregistered; l=${l#* }; O_NAME=${l%% *}; O_PANE=""; O_TMUX=""
+      O_STATE=unregistered; l=${l#* }; O_NAME=${l%% *}; O_PANE=""
       [ -n "$O_NAME" ] || O_NAME="$2-orchestrator"
     fi ;;
   esac
@@ -375,28 +360,31 @@ refuse_pending() {  # refuse_pending <hub root> <project>: under the lock, exits
     2) oh_die 4 "cannot tell whether the pane this hub started for $2 is still there; nothing was started" ;;
   esac
 }
-# canon_socket <path>: the socket path with its folder resolved (/tmp is /private/tmp), so two spellings of one server compare equal
-canon_socket() { local d; d=$(cd "$(dirname "$1")" 2>/dev/null && pwd -P) && printf '%s/%s\n' "$d" "$(basename "$1")" || printf '%s\n' "$1"; }
-# caller_socket: the tmux server a plain tmux call here would reach: OH_TMUX_SOCKET, else the one $TMUX names, else the default server
-caller_socket() {
-  if [ -n "${OH_TMUX_SOCKET:-}" ]; then canon_socket "$OH_TMUX_SOCKET"
-  elif [ -n "${TMUX:-}" ]; then canon_socket "${TMUX%%,*}"
-  else canon_socket "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/default"; fi
+# canon_address <address>: the unix socket path with its folder resolved (/tmp is /private/tmp), so two spellings of one instance compare equal
+canon_address() {
+  local a="$1" d
+  case "$a" in unix:*) a="${a#unix:}"; d=$(cd "$(dirname "$a")" 2>/dev/null && pwd -P) && printf 'unix:%s/%s\n' "$d" "$(basename "$a")" || printf 'unix:%s\n' "$a" ;; *) printf '%s\n' "$a" ;; esac
 }
-# hub_server_check <hub root> <project>: a window is opened only on the tmux server the hub runs on and with the home folder it was registered
+# caller_socket: the kitty instance a plain kitty call here would reach: OH_KITTY_ADDRESS, else the one $KITTY_LISTEN_ON names (a kitty window), else the default
+caller_socket() {
+  if [ -n "${OH_KITTY_ADDRESS:-}" ]; then canon_address "$OH_KITTY_ADDRESS"
+  elif [ -n "${KITTY_LISTEN_ON:-}" ]; then canon_address "$KITTY_LISTEN_ON"
+  else printf '%s\n' ""; fi
+}
+# hub_server_check <hub root> <project>: a window is opened only on the kitty instance the hub runs on and with the home folder it was registered
 # with (hub.json: socket, home). A caller on another server or home (the default server, the real HOME) would start the orchestrator there, in
-# a place the hub does not look at: refused, nothing started. A hub that records no socket (not in tmux) is left as it was.
+# a place the hub does not look at: refused, nothing started. A hub that records no address (not in kitty) is left as it was.
 hub_server_check() {
   local f="$1/$OH_HUB_DIR/hub.json" hs hh cs
   hs=$(oh_json_get "$f" .socket); hh=$(oh_json_get "$f" .home)
   if [ -n "$hs" ]; then
     cs=$(caller_socket)
-    [ "$(canon_socket "$hs")" = "$cs" ] || oh_die 4 "$2 is not started: this call would open its window on the tmux server $cs, but the hub runs on $hs; run it from the hub's own pane or with OH_TMUX_SOCKET=$hs"
+    [ "$(canon_address "$hs")" = "$cs" ] || oh_die 4 "$2 is not started: this call would open its window on the kitty $cs, but the hub runs on $hs; run it from the hub's own window or with OH_KITTY_ADDRESS=$hs"
   fi
   [ -z "$hh" ] || [ "$hh" = "${HOME:-}" ] || oh_die 4 "$2 is not started: this call has HOME=${HOME:-} but the hub was registered with HOME=$hh; run it as the hub does"
 }
 # launch <hub root> <project> <kind> <cwd> <line> <task> <opencode args>...: under the hub's lock (so a press of Resume and a
-# wake from the conversation cannot both pass the check), a new window in the project's own tmux session, recorded with the
+# wake from the conversation cannot both pass the check), a new window in the project's own kitty tab, recorded with the
 # line it is to be sent; then finish. The pane is the owner's, like the one an orchestrator registers with --self, so it is
 # never on a project's manifest (cleanup kills what the manifest names).
 launch() {
@@ -415,9 +403,9 @@ launch() {
   c="umask $OH_CALLER_UMASK; $(oh_guard_launch)exec $(printf '%q ' opencode ${OH_BP_ARGS[@]+"${OH_BP_ARGS[@]}"} ${OPENCODE_ARGS[@]+"${OPENCODE_ARGS[@]}"} "$@")"   # the pane's files are the caller's, not the hub's records
   oh_away_envs_complete
   envs=(-e "OPENHOUSE_HOME=$(oh_home)" -e "OH_PROJECT=$cwd" ${OH_BP_ENVS[@]+"${OH_BP_ENVS[@]}"})
-  [ -n "${OH_TMUX_SOCKET:-}" ] && envs+=(-e "OH_TMUX_SOCKET=$OH_TMUX_SOCKET")
+  [ -n "${OH_KITTY_ADDRESS:-}" ] && envs+=(-e "OH_KITTY_ADDRESS=$OH_KITTY_ADDRESS")
   pane=$(umask "$OH_CALLER_UMASK"; oh_open_window "$name" orchestrator "$cwd" "$c" "${envs[@]}") || { rc=$?; rm -f "$mcpf"; exit $rc; }
-  socket=$(oh_tmux display-message -p -t "$pane" '#{socket_path}') || exit $?
+  socket="${OH_KITTY_ADDRESS:-${KITTY_LISTEN_ON:-}}"
   ident=$(oh_pane_identity "$socket" "$pane") || oh_die 4 "cannot read the new pane $pane"
   mkdir -p "$root/$OH_HUB_DIR/panes"
   jq -nc --arg p "$pane" --arg s "$socket" --arg i "${ident%%$'\t'*}" --arg t "${ident#*$'\t'}" --arg k "$kind" --arg l "$line" --arg task "$task" --arg at "$(oh_now)" \
@@ -529,7 +517,7 @@ dialog_target() {
     elif pending "$root" "$name"; then
       T_SOCKET=$(oh_json_get "$root/$OH_HUB_DIR/panes/$name.json" .socket); T_PANE=$(oh_json_get "$root/$OH_HUB_DIR/panes/$name.json" .pane); T_SESSION="$name-orchestrator"
     elif [ "$O_STATE" = unregistered ]; then
-      # opencode records no pane or tmux value for an unregistered session: there is nothing to answer in
+      # opencode records no pane for an unregistered session: there is nothing to answer in
       oh_die 4 "$O_NAME runs outside openhouse with no recorded pane; it can only be answered in its own session (opencode has no record to verify with)"
       T_PANE="$O_PANE"; T_SESSION="$O_NAME"
     fi
@@ -541,21 +529,21 @@ dialog_target() {
     [ -n "$T_PANE" ] || oh_die 4 "$want has no pane recorded"
   fi
 }
-type_line() { oh_tmux_on "${3:-}" send-keys -t "$1" -l "$2"; oh_tmux_on "${3:-}" send-keys -t "$1" Enter; }   # type_line <pane> <fixed line> [socket]
+type_line() { oh_type_line "$1" "$2" "${3:-}"; }   # type_line <pane> <fixed line> [address]
 overnight_line() { printf '/%s:overnight Task %s: read %s. It came from the owner through %s.' "$PLUGIN" "$1" "$2" "$3"; }   # overnight_line <task id> <task file> <hub name>
 
 seal_hub() {  # seal_hub <hub root>: takes group and others' write off $OH_HUB_DIR/ and all inside it, which this user owns
   chmod -R go-w "$1/$OH_HUB_DIR" || oh_die 4 "cannot take group and others' write off $1/$OH_HUB_DIR"
 }
 
-# ---- the hub in tmux (oh-hub start, and the lines away and back print) ----
-hub_session_note() {  # hub_session_note <hub name>: a printed new-session line never attaches (no -A), so a running hub of that name is to exit first
-  oh_tmux has-session -t "=$1" 2>/dev/null || return 0
-  echo "# A tmux session named $1 is running: exit the hub in it first (/exit). The line below starts a new session and never attaches to that one, which would not carry the change."
+# ---- the hub in kitty (oh-hub start, and the lines away and back print) ----
+hub_session_note() {  # hub_session_note <hub name>: a printed launch line never focuses the tab, so a running hub of that name is to exit first
+  oh_tab_exists "" "$1" >/dev/null 2>&1 || return 0
+  echo "# A kitty tab named $1 is running: exit the hub in it first (/exit). The line below starts a new tab and never focuses it, which would not carry the change."
 }
-tmux_word() { if [ -n "${OH_TMUX_SOCKET:-}" ]; then printf 'tmux -S %q' "$OH_TMUX_SOCKET"; else printf 'tmux'; fi; }   # the tmux the printed lines name
+kitty_word() { local a="${OH_KITTY_ADDRESS:-${KITTY_LISTEN_ON:-}}"; if [ -n "$a" ]; then printf 'kitty @ --to %q' "$a"; else printf 'kitty @'; fi; }   # the kitty the printed lines name
 # The hub's own opencode and pane, as hub.json records them: hub_pane_is is 0 only while that opencode is alive and in that very pane
-# (process and start time); hub_running is 0 while the opencode is alive and prints the pane's tmux session when it is also in its pane.
+# (process and start time); hub_running is 0 while the opencode is alive and prints the pane's kitty tab when it is also in its pane.
 hub_pane_is() {  # hub_pane_is <hub root>
   local f="$1/$OH_HUB_DIR/hub.json" pane
   oh_opencode_is "$(oh_json_get "$f" .opencode_pid)" "$(oh_json_get "$f" .opencode_started)" || return 1
@@ -565,7 +553,7 @@ hub_pane_is() {  # hub_pane_is <hub root>
 hub_running() {  # hub_running <hub root>
   local f="$1/$OH_HUB_DIR/hub.json"
   oh_opencode_is "$(oh_json_get "$f" .opencode_pid)" "$(oh_json_get "$f" .opencode_started)" || return 1
-  if hub_pane_is "$1"; then oh_tmux_on "$(oh_json_get "$f" .socket)" display-message -p -t "$(oh_json_get "$f" .pane)" '#{session_name}' 2>/dev/null; fi
+  if hub_pane_is "$1"; then oh_window_tab "$(oh_json_get "$f" .socket)" "$(oh_json_get "$f" .pane)" 2>/dev/null; fi
   return 0
 }
 # What a rotated hub is typed: the pickup line from oh-resolve's file (the hub folder's custom/ first, as OH_PROJECT follows it), its
@@ -594,40 +582,37 @@ hub_pickup_line() {  # hub_pickup_line <hub root> <hub name>
   esac
   printf '%s' "$text"
 }
-hub_attach() {  # hub_attach <session>: attach from a terminal; inside tmux or with no terminal, say how
-  local tm; tm=$(tmux_word)
-  if [ -n "${TMUX:-}" ]; then echo "$OH_PREFIX: switch to it with: $tm switch-client -t $1"
-  elif [ -t 0 ] && [ -t 1 ]; then exec tmux ${OH_TMUX_SOCKET:+-S "$OH_TMUX_SOCKET"} attach-session -t "=$1"
-  else echo "$OH_PREFIX: attach with: $tm attach -t $1"; fi
+hub_attach() {  # hub_attach <tab>: focus it; printed so the owner can paste or pipe it
+  local tm; tm=$(kitty_word)
+  echo "$OH_PREFIX: focus it with: $tm focus-tab --match title:$1"
 }
 hub_start() {
-  local root hubn sess tm
+  local root hubn sess
   [ $# -eq 0 ] || oh_die 64 "$USAGE"
   root=$(hub_root) || exit $?
   hubn=$(hub_chosen_name "$root") || exit $?
   oh_is_typed_path "$root" || oh_die 4 "the hub's folder is not a path openhouse will print into a command: $root"
-  command -v tmux >/dev/null 2>&1 || oh_die 2 "tmux is not installed: the hub runs in a tmux session"
+  command -v kitty >/dev/null 2>&1 || oh_die 2 "kitty is not installed: the hub runs in a kitty tab"
   command -v opencode >/dev/null 2>&1 || oh_die 2 "opencode is not on the PATH"
-  tm=$(tmux_word)
   if sess=$(hub_running "$root"); then
     if [ "$sess" != "$hubn" ]; then
-      if [ -n "$sess" ]; then oh_die 4 "the hub is already running in tmux session $sess: exit it first (/exit), or attach to it"
-      else oh_die 4 "the hub is already running outside tmux: exit it first (/exit)"; fi
+      if [ -n "$sess" ]; then oh_die 4 "the hub is already running in kitty tab $sess: exit it first (/exit), or focus it"
+      else oh_die 4 "the hub is already running outside kitty: exit it first (/exit)"; fi
     fi
-    echo "$OH_PREFIX: the hub is running in tmux session $hubn"; hub_attach "$hubn"; return
+    echo "$OH_PREFIX: the hub is running in kitty tab $hubn"; hub_attach "$hubn"; return
   fi
-  oh_tmux has-session -t "=$hubn" 2>/dev/null && oh_die 4 "a tmux session named $hubn exists and is not the hub (hub.json records no running hub in it): exit it, or give the hub another name with oh-hub name"
-  if [ -n "${TMUX:-}" ]; then   # tmux does not nest: the owner starts it from here
-    echo "$OH_PREFIX: you are inside tmux. Start the hub beside this session, then switch to it:"
-    printf '%s new-session -d -s %q -c %q -e OH_PROJECT=%q env -u OH_AWAY_BYPASS -u OH_AWAY_HUB -u OH_AWAY_MCP_ALLOW opencode\n' "$tm" "$hubn" "$root" "$root"
-    echo "$tm switch-client -t $hubn"
+  oh_tab_exists "" "$hubn" >/dev/null 2>&1 && oh_die 4 "a kitty tab named $hubn exists and is not the hub (hub.json records no running hub in it): exit it, or give the hub another name with oh-hub name"
+  if [ -n "${KITTY_LISTEN_ON:-}" ]; then   # inside kitty: the owner starts it from here, the line is printed, not exec'd
+    echo "$OH_PREFIX: you are inside kitty. Start the hub beside this tab, then focus it:"
+    printf "%s launch --type tab --tab-title %q --title %q --cwd %q --keep-focus --env OH_PROJECT=%q --env OH_AWAY_BYPASS= --env OH_AWAY_HUB= --env OH_AWAY_MCP_ALLOW= --env OH_AWAY_CHROME= -- bash -c '%s'\n" "$(kitty_word)" "$hubn" "$hubn" "$root" "$root" "umask $OH_CALLER_UMASK; $(oh_guard_launch)exec opencode"
+    echo "$(kitty_word) focus-tab --match title:$hubn"
     return 0
   fi
-  oh_tmux new-session -d -s "$hubn" -c "$root" -e "OH_PROJECT=$root" env -u OH_AWAY_BYPASS -u OH_AWAY_HUB -u OH_AWAY_MCP_ALLOW opencode \
-    || oh_die 1 "tmux could not start the session $hubn"
+  oh_kitty launch --type tab --tab-title "$hubn" --title "$hubn" --cwd "$root" --keep-focus --env "OH_PROJECT=$root" --env OH_AWAY_BYPASS= --env OH_AWAY_HUB= --env OH_AWAY_MCP_ALLOW= --env OH_AWAY_CHROME= -- bash -c "umask $OH_CALLER_UMASK; $(oh_guard_launch)exec opencode" \
+    || oh_die 1 "kitty could not start the tab $hubn"
   # opencode has no flag to load a skill at launch: the hub's first message is the load instruction, read from the hub skill
   # (the hub skill is in the openhouse plugin's skills; the hub skill is loaded by the hub's own session when it starts).
-  echo "$OH_PREFIX: the hub started in tmux session $hubn"; hub_attach "$hubn"
+  echo "$OH_PREFIX: the hub started in kitty tab $hubn"; hub_attach "$hubn"
 }
 
 case "$cmd" in
@@ -669,11 +654,11 @@ self)
   case "$name" in *[' ()']*) oh_die 4 "the hub's name is one word (letters, digits, - _ .): $name; rename the session" ;; esac
   # the hub's own pane, as oh-spawn --self records an orchestrator's: oh-hub rotate types into only this pane and process
   psock=""; ppane=""; ppid=""; pstarted=""
-  # the pane is read only on the server this process is in ($TMUX names it): $TMUX_PANE on another server is another pane
-  if [ -n "${TMUX_PANE:-}" ] && [ -n "${TMUX:-}" ] && psock=$(oh_tmux display-message -p -t "$TMUX_PANE" '#{socket_path}' 2>/dev/null) && [ "$psock" = "${TMUX%%,*}" ] && ident=$(oh_pane_identity "$psock" "$TMUX_PANE"); then
-    ppane=$TMUX_PANE; ppid=${ident%%$'\t'*}; pstarted=${ident#*$'\t'}
+  # the pane is read only on the instance this process is in ($KITTY_LISTEN_ON names it): a window id on another instance is another pane
+  if [ -n "${KITTY_WINDOW_ID:-}" ] && [ -n "${KITTY_LISTEN_ON:-}" ] && ident=$(oh_pane_identity "${KITTY_LISTEN_ON:-}" "$KITTY_WINDOW_ID"); then
+    psock="${OH_KITTY_ADDRESS:-${KITTY_LISTEN_ON:-}}"; ppane=$KITTY_WINDOW_ID; ppid=${ident%%$'\t'*}; pstarted=${ident#*$'\t'}
   else
-    if [ -n "${TMUX_PANE:-}" ] && [ -n "${TMUX:-}" ]; then why="is in a tmux server openhouse does not use"; else why="is not in a tmux pane"; fi
+    if [ -n "${KITTY_WINDOW_ID:-}" ]; then why="is in a kitty instance openhouse does not use"; else why="is not in a kitty window"; fi
     echo "$OH_PREFIX: this hub $why, so it cannot rotate itself: start it with $(cd "$OH_BIN" && pwd -P)/oh-hub start" >&2
   fi
   # the window the hub was told it has (the hub skill passes the orchestrator window option); registering again keeps it
@@ -707,8 +692,8 @@ rotate)
   root=$(hub_root) || exit $?
   [ "$detached" = 1 ] || only_the_marked_hub "$root" rotate   # the detached copy has no opencode above it any more: the first call asked
   hf="$root/$OH_HUB_DIR/hub.json"; sock=$(oh_json_get "$hf" .socket); pane=$(oh_json_get "$hf" .pane)
-  [ -n "$pane" ] || oh_die 2 "the hub has not recorded its pane: start it with oh-hub start (oh-hub self records it inside tmux)"
-  oh_pane_pid "$sock" "$pane" >/dev/null || oh_die 2 "the hub's pane ($pane) is gone"   # display-message exits 0 for a pane that is not there
+  [ -n "$pane" ] || oh_die 2 "the hub has not recorded its pane: start it with oh-hub start (oh-hub self records it inside kitty)"
+  oh_pane_exists "$sock" "$pane" >/dev/null 2>&1 || oh_die 2 "the hub's pane ($pane) is gone"
   oh_is_typed_path "$root" || oh_die 4 "the hub's folder is not a path openhouse will type: $root"
   hfile="$root/$OH_HUB_DIR/memory/hub-handoff.md"
   grep -q 'START HERE' "$hfile" 2>/dev/null || oh_die 4 "the hub's handoff $hfile is missing or has no START HERE block: the hub would wake with nothing to read; write it first (oh-resolve hub-handoff prints the template)"
@@ -1255,7 +1240,7 @@ answer)
       *) oh_die 4 "the options of this dialog could not be read: answer it in the pane" ;;
     esac
   fi
-  for k in "${keys[@]}"; do oh_tmux_on "$T_SOCKET" send-keys -t "$T_PANE" "$k"; sleep 0.2; done
+  for k in "${keys[@]}"; do oh_send_keys "$T_PANE" "$T_SOCKET" "$k"; sleep 0.2; done
   jq -nc --arg p "$name" --arg s "$T_SESSION" --arg c "$choice" --arg o "$label" --arg at "$(oh_now)" \
     '{event:"answered-dialog", project:$p, session:$s, choice:$c, option:$o, at:$at}' >> "$root/$OH_HUB_DIR/answers.jsonl"
   unlock   # the wait below can take seconds: a log or a task meanwhile must not find the hub locked
@@ -1372,9 +1357,9 @@ away)
   printf 'sudo chown -- root:%s %q %q %q\n' "$grp" "$base" "$dir" "$file"
   printf 'sudo chmod -- 0755 %q %q\n' "$base" "$dir"
   printf 'sudo chmod -- 0644 %q\n' "$file"
-  echo "# Then exit the running hub (so two do not share the folder) and start it in tmux with this line, pasted in a terminal outside tmux: marked and in bypass. The marker and its variables go to tmux with -e, never through the shell."
+  echo "# Then exit the running hub (so two do not share the folder) and start it in kitty with this line, pasted in a terminal outside kitty: marked and in bypass. The marker and its variables go to kitty with --env, never through the shell." >&2
   hub_session_note "$hubn"
-  tm=$(tmux_word)
+  tm=$(kitty_word)
   printf '%s\n' "$(away_start_line "$tm" "$hubn" "$root" "$allow" "$sid")"
   # opencode has no folder-trust dialog and no bypass warning: nothing is asked by hand before the owner leaves.
   echo "# Away mode needs permission_mode_local set to auto (the hub resolves it); a stricter value keeps its sessions out of bypass."
@@ -1415,12 +1400,12 @@ back)
   case "$sid" in ''|*[!${OH_LOWER}${OH_UPPER}${OH_DIGITS}-]*) sid="" ;; esac
   echo "# Away ends when this file is gone. Paste the line in a terminal:"
   printf 'sudo rm -f -- %q\n' "$file"
-  echo "# Then exit the hub and start it again in tmux (paste this in a terminal outside tmux) without bypass, so each action it takes asks you again:"
+  echo "# Then exit the hub and start it again in kitty (paste this in a terminal outside kitty) without bypass, so each action it takes asks you again:"
   hubn=$(hub_chosen_name "$root" 2>/dev/null || echo hub)
   hub_session_note "$hubn"
-  tm=$(tmux_word)
-  if [ -n "$sid" ]; then printf '%s new-session -s %q -c %q -e OH_PROJECT=%q env -u OH_AWAY_BYPASS -u OH_AWAY_HUB -u OH_AWAY_MCP_ALLOW opencode --session %q\n' "$tm" "$hubn" "$root" "$root" "$sid"
-  else printf '%s new-session -s %q -c %q -e OH_PROJECT=%q env -u OH_AWAY_BYPASS -u OH_AWAY_HUB -u OH_AWAY_MCP_ALLOW opencode\n' "$tm" "$hubn" "$root" "$root"; fi ;;
+  tm=$(kitty_word)
+  if [ -n "$sid" ]; then printf "%s launch --type tab --tab-title %q --title %q --cwd %q --keep-focus --env OH_PROJECT=%q --env OH_AWAY_BYPASS= --env OH_AWAY_HUB= --env OH_AWAY_MCP_ALLOW= --env OH_AWAY_CHROME= -- bash -c '%s'\n" "$tm" "$hubn" "$hubn" "$root" "$root" "exec opencode --session $(printf '%q' "$sid")"
+  else printf "%s launch --type tab --tab-title %q --title %q --cwd %q --keep-focus --env OH_PROJECT=%q --env OH_AWAY_BYPASS= --env OH_AWAY_HUB= --env OH_AWAY_MCP_ALLOW= --env OH_AWAY_CHROME= -- bash -c '%s'\n" "$tm" "$hubn" "$hubn" "$root" "$root" "exec opencode"; fi ;;
 
 decide)
   # A decision the hub made for the owner, recorded word for word. Only while the owner's delegate file is valid for this
@@ -1478,7 +1463,7 @@ recover)
   fi
   away_hub_caller "$root"
   now=$(/bin/date +%s); since=$((now - 86400))
-  # every project's state is read first, with no lock held (tmux can be slow); the lock is taken only to write
+  # every project's state is read first, with no lock held (kitty can be slow); the lock is taken only to write
   rj="$root/$OH_HUB_DIR/recovery.jsonl"; rjf="$rj"; [ -f "$rj" ] || rjf=/dev/null; newrec=""
   rs="$root/$OH_HUB_DIR/recovery-state.json"
   states=$(jq -c . "$rs" 2>/dev/null) || states='{}'

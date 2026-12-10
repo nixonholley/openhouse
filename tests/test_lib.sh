@@ -29,10 +29,10 @@ assert_eq "json_get reads a field" "$(echo '{"a":{"b":7}}' > "$T_TMP/j"; oh_json
 assert_eq "json_get empty when absent" "$(oh_json_get "$T_TMP/j" .zz)" ""
 # wait_idle: still, an empty prompt and no dialog; a pane that is still but not idle is never reported idle
 new_pane() {  # new_pane <fake opencode behaviour> -> pane id running the fake opencode
-  oh_tmux new-session -d -s "t$RANDOM" -x 200 -y 50 -P -F '#{pane_id}' -e "OH_FAKE_OPENCODE=$1" "opencode --session sess-probe"
+  oh_kitty launch --type tab --tab-title "t$RANDOM" --title "t$RANDOM" --cwd "$PWD" --env "OH_FAKE_OPENCODE=$1" -- bash -c "opencode --session sess-probe"
 }
 pane=$(new_pane idle); wait_idle "$pane" 2 20; assert_status "idle pane is idle" $? 0
-assert_contains "fake opencode printed its argv" "$(oh_tmux capture-pane -p -t "$pane")" "ARGV: --session"
+assert_contains "fake opencode printed its argv" "$(oh_pane_text "$pane")" "ARGV: --session"
 pane=$(new_pane dialog); wait_idle "$pane" 2 6; assert_status "a dialog is never idle, and is told apart" $? 3
 # a dialog does not go away by itself: once it has been still, it is told at once rather than waited out
 pane=$(new_pane dialog); t0=$(date +%s); wait_idle "$pane" 2 60; rc=$?; took=$(( $(date +%s) - t0 ))
@@ -43,7 +43,7 @@ pane=$(new_pane dialogprompt); wait_idle "$pane" 2 6; assert_status "a dialog ab
 pane=$(new_pane ticking); wait_idle "$pane" 2 5; assert_status "an empty prompt that keeps changing is not idle" $? 1
 pane=$(new_pane quotesdialog); wait_idle "$pane" 2 20; assert_status "dialog words quoted above the prompt box are not a dialog" $? 0
 pane=$(new_pane idle); wait_idle "$pane" 2 20
-assert_contains "the real prompt is a rule, a bullet and a non-breaking space" "$(oh_tmux capture-pane -p -t "$pane" | LC_ALL=C grep -c $'\xe2\x9d\xaf\xc2\xa0')" "1"
+assert_contains "the real prompt is a rule, a bullet and a non-breaking space" "$(oh_kitty get-text --ansi --match "id:$pane" 2>/dev/null | LC_ALL=C grep -c $'\xe2\x9d\xaf\xc2\xa0')" "1"
 printf '%s\n' '──────── r ────────' $'❯\xc2\xa0\033[2mTry "x"\033[0m' '──────── r ────────' 'footer' | oh_pane_idle_text; assert_status "an escaped dim placeholder after a no-break space is an empty prompt" $? 0
 printf '%s\n' '──────── r ────────' $'❯\xc2\xa0typed words' '──────── r ────────' 'footer' | oh_pane_idle_text; assert_status "typed words are not an empty prompt" $? 1
 printf '%s\n' '──────── r ────────' $'❯\xc2\xa0' '──────── r ────────' 'footer' | oh_pane_idle_text; assert_status "a bare prompt with a no-break space is empty" $? 0

@@ -4,7 +4,7 @@
 . "$(dirname "$0")/lib.sh"
 . "$OH_REPO_ROOT/bin/oh-lib.sh"
 t_setup
-env -u OPENHOUSE_HOME tmux -S "$OH_TMUX_SOCKET" new-session -d -s keep 'sleep 600'
+t_keep_tab keep
 H="$T_TMP/work"; mkdir -p "$H"; H=$(cd "$H" && pwd -P); P="$H/$T_HUB"
 mk() { local d="$H/$1"; mkdir -p "$d"; git -C "$d" init -q -b main; git -C "$d" config user.email t@t; git -C "$d" config user.name t
        echo x > "$d/README"; git -C "$d" add README; git -C "$d" commit -qm init; }
@@ -43,7 +43,7 @@ except Exception:
 PY
 }
 
-kp=$(oh_tmux list-panes -t keep -F '#{pane_id}' | head -1); ki=$(oh_pane_identity "$OH_TMUX_SOCKET" "$kp")
+kp=$(t_first_window_in keep); ki=$(oh_pane_identity "$OH_KITTY_ADDRESS" "$kp")
 pj() { jq -c '.projects' "$P/projects.json"; }
 snap() { cp "$P/projects.json" "$T_TMP/pj.saved"; cp "$P/tasks.jsonl" "$T_TMP/tj.saved"; }
 unchanged() { cmp -s "$P/projects.json" "$T_TMP/pj.saved" && cmp -s "$P/tasks.jsonl" "$T_TMP/tj.saved" && ok "$1: projects.json and tasks.jsonl untouched" || bad "$1: a record changed after a refusal"; }
@@ -74,29 +74,29 @@ DB=$(t_delegate_bin "$DF")
 if (cd "$H" && "$DB/oh-hub" status >/dev/null 2>&1) && [ -n "$(cd "$H" && "$DB/oh-hub" status --json | jq -r '.hub.away // empty')" ]; then
   (cd "$H" && "$DB/oh-hub" rename alpha gamma >/dev/null 2>&1); assert_status "while the owner is away it is refused" $? 4; unchanged "away"
 else echo "  SKIP the delegate fixture is not eligible here: the away refusal is not run"; fi
-dp=$(oh_open_window alpha orchestrator "$H/alpha" "exec sleep 600" -e "OPENHOUSE_HOME=$OPENHOUSE_HOME" -e "OH_TMUX_SOCKET=$OH_TMUX_SOCKET"); sleep 1
-di=$(oh_pane_identity "$OH_TMUX_SOCKET" "$dp"); mkdir -p "$P/panes"
-jq -nc --arg p "$dp" --arg s "$OH_TMUX_SOCKET" --arg i "${di%%$'\t'*}" --arg t "${di#*$'\t'}" '{pane:$p, socket:$s, pane_pid:$i, pane_started:$t, kind:"wake", line:"x", typed:true, sender_pid:"1", sender_started:"x", at:"2026-10-06T00:00:00Z"}' > "$P/panes/alpha.json"
+dp=$(oh_open_window alpha orchestrator "$H/alpha" "exec sleep 600" -e "OPENHOUSE_HOME=$OPENHOUSE_HOME" -e "OH_KITTY_ADDRESS=$OH_KITTY_ADDRESS"); sleep 1
+di=$(oh_pane_identity "$OH_KITTY_ADDRESS" "$dp"); mkdir -p "$P/panes"
+jq -nc --arg p "$dp" --arg s "$OH_KITTY_ADDRESS" --arg i "${di%%$'\t'*}" --arg t "${di#*$'\t'}" '{pane:$p, socket:$s, pane_pid:$i, pane_started:$t, kind:"wake", line:"x", typed:true, sender_pid:"1", sender_started:"x", at:"2026-10-06T00:00:00Z"}' > "$P/panes/alpha.json"
 hub rename alpha gamma >/dev/null 2>&1; assert_status "a pane this hub started for it, still running, is refused" $? 4; unchanged "running pane"
 rm -f "$P/panes/alpha.json"
-mkdir -p "$P/runs"; jq -nc --arg p "$dp" --arg s "$OH_TMUX_SOCKET" --arg i "${di%%$'\t'*}" --arg t "${di#*$'\t'}" '{pane:$p, socket:$s, pane_pid:$i, pane_started:$t, kind:"overnight", line:"x", typed:false, sender_pid:"1", sender_started:"x", at:"2026-10-06T00:00:00Z"}' > "$P/runs/alpha.json"
+mkdir -p "$P/runs"; jq -nc --arg p "$dp" --arg s "$OH_KITTY_ADDRESS" --arg i "${di%%$'\t'*}" --arg t "${di#*$'\t'}" '{pane:$p, socket:$s, pane_pid:$i, pane_started:$t, kind:"overnight", line:"x", typed:false, sender_pid:"1", sender_started:"x", at:"2026-10-06T00:00:00Z"}' > "$P/runs/alpha.json"
 hub rename alpha gamma >/dev/null 2>&1; assert_status "a line still being typed into its orchestrator's pane is refused" $? 4; unchanged "running run"
-oh_tmux kill-pane -t "$dp"
+kitty @ --to "$OH_KITTY_ADDRESS" close-window --match "id:$dp" 2>/dev/null
 # the hub's wake record outlives the start: the pane is the live orchestrator, registered, and that is a running session, not one coming up
 ( exec -a opencode sleep 120 ) >/dev/null 2>&1 & CPID=$!; disown "$CPID"; t_track "$CPID"; sleep 0.2
 CPSID="sess-$RANDOM-$RANDOM"
 t_seed_session "$CPSID" "$H/alpha" "alpha-orchestrator" 0 1 >/dev/null   # busy: an ended conversation leaves a record, not a running orchestrator
 mkdir -p "$H/alpha/$T_STATE/team/orchestrator"
-jq -nc --arg k "$OH_TMUX_SOCKET" --arg kp "$kp" --arg p "${ki%%$'\t'*}" --arg s "${ki#*$'\t'}" --arg c "$CPID" --arg cs "$(oh_lstart "$CPID")" \
+jq -nc --arg k "$OH_KITTY_ADDRESS" --arg kp "$kp" --arg p "${ki%%$'\t'*}" --arg s "${ki#*$'\t'}" --arg c "$CPID" --arg cs "$(oh_lstart "$CPID")" \
   '{agents:[{name:"orchestrator", pane:$kp, socket:$k, pane_pid:$p, pane_started:$s, opencode_pid:$c, opencode_started:$cs, name_full:"alpha-orchestrator"}]}' > "$H/alpha/$T_STATE/team.json"
-jq -nc --arg p "$kp" --arg s "$OH_TMUX_SOCKET" --arg i "${ki%%$'\t'*}" --arg t "${ki#*$'\t'}" '{pane:$p, socket:$s, pane_pid:$i, pane_started:$t, kind:"wake", line:"x", typed:true, sender_pid:"1", sender_started:"x", at:"2026-10-06T00:00:00Z"}' > "$P/panes/alpha.json"
+jq -nc --arg p "$kp" --arg s "$OH_KITTY_ADDRESS" --arg i "${ki%%$'\t'*}" --arg t "${ki#*$'\t'}" '{pane:$p, socket:$s, pane_pid:$i, pane_started:$t, kind:"wake", line:"x", typed:true, sender_pid:"1", sender_started:"x", at:"2026-10-06T00:00:00Z"}' > "$P/panes/alpha.json"
 assert_eq "(the fixture) status reports the orchestrator running" "$(hub status alpha --json | jq -r '.projects[0].orchestrator.state')" "running"
 err=$(hub rename alpha gamma 2>&1 >/dev/null); assert_status "a running orchestrator refuses the rename" $? 4
 assert_contains "...saying it runs, not that it is coming up" "$err" "orchestrator is running in pane $kp"
 unchanged "running orchestrator"
 kill "$CPID" 2>/dev/null
 drop_session "$CPSID"; sleep 0.3
-jq -nc --arg k "$OH_TMUX_SOCKET" --arg kp "$kp" --arg p "${ki%%$'\t'*}" --arg s "${ki#*$'\t'}" '{agents:[{name:"impl", pane:$kp, socket:$k, pane_pid:$p, pane_started:$s}]}' > "$H/alpha/$T_STATE/team.json"
+jq -nc --arg k "$OH_KITTY_ADDRESS" --arg kp "$kp" --arg p "${ki%%$'\t'*}" --arg s "${ki#*$'\t'}" '{agents:[{name:"impl", pane:$kp, socket:$k, pane_pid:$p, pane_started:$s}]}' > "$H/alpha/$T_STATE/team.json"
 rm -f "$P/panes/alpha.json"
 err=$(hub rename alpha gamma 2>&1 >/dev/null); assert_status "a running team agent refuses it too" $? 4
 assert_contains "...naming the agent" "$err" "agent impl is running"

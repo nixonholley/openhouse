@@ -15,9 +15,9 @@ owner's full, supervised pass. `oh-cleanup` is deliberately not pre-approved: it
 the exact command. Call each `oh-*` executable and each `git` command on its own, never inside a compound command; no
 git rule is pre-approved, so each `git` call asks.
 
-`oh-cleanup` acts only on what the manifest recorded, by typed entry (worktree, tmux pane, process, dir, file, remote),
+`oh-cleanup` acts only on what the manifest recorded, by typed entry (worktree, kitty window, process, dir, file, remote),
 never on anything it merely finds. A process is stopped only if its start time and command line still match what was
-recorded; a tmux pane is killed by server and pane id, never by name; a worktree is removed only if clean and merged;
+recorded; a kitty window is killed by instance and window id, never by name; a worktree is removed only if clean and merged;
 anything uncertain moves to `.openhouse/trash/<date>/` rather than being deleted. opencode sessions are never touched.
 
 **Working through the owner's hub.** When you were started with `/cleanup` by the owner's hub (the hub's task

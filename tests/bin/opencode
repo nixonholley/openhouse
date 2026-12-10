@@ -8,7 +8,7 @@
 # then never idle again), retryclear (idle, but the first /compact is left on the input line), bare (reads with no prompt
 # at all), busy (never still), ticking (a prompt that keeps being redrawn, so never still), nested (starts a second opencode
 # below this one that runs things, then idle), hubself (runs oh-hub self --name $OH_FAKE_HUBNAME or hub, then idle);
-# OH_FAKE_HUBSELF set runs oh-hub self first, in any mode. The variable reaches a pane through tmux -e, never inherited.
+# OH_FAKE_HUBSELF set runs oh-hub self first, in any mode. The variable reaches a pane through kitty --env, never inherited.
 # The prompt box is drawn like a terminal TUI's: a rule, a ❯ line and a footer.
 if [ "${1:-}" = --version ]; then echo "2.4.6 (opencode)"; exit 0; fi
 if [ "${1:-}" = plugin ] && [ "${2:-}" = list ]; then
@@ -29,10 +29,17 @@ if [ "${1:-}" = session ] && [ "${2:-}" = list ]; then
 fi
 for a in "$@"; do printf 'ARGV: %s\n' "$a"; done
 printf 'ENV: PATH0=%s\n' "${PATH%%:*}"
-printf 'ENV: OH_AGENT=%s OH_PROJECT=%s OPENHOUSE_HOME=%s OH_TMUX_SOCKET=%s\n' "${OH_AGENT:-}" "${OH_PROJECT:-}" "${OPENHOUSE_HOME:-}" "${OH_TMUX_SOCKET:-}"
+printf 'ENV: OH_AGENT=%s OH_PROJECT=%s OPENHOUSE_HOME=%s OH_KITTY_ADDRESS=%s\n' "${OH_AGENT:-}" "${OH_PROJECT:-}" "${OPENHOUSE_HOME:-}" "${OH_KITTY_ADDRESS:-}"
 printf 'UMASK: %s\n' "$(umask)"
 printf 'ENV2: OH_AWAY_BYPASS=%s OH_AWAY_HUB=%s OH_AWAY_MCP_ALLOW=%s\n' "${OH_AWAY_BYPASS:-}" "${OH_AWAY_HUB:-}" "${OH_AWAY_MCP_ALLOW:-}"
 printf 'ENV3: OH_AWAY_CHROME=%s\n' "${OH_AWAY_CHROME:-}"
+# test seam: the harness writes a mode file under the run's scratch home (a window cannot inherit a test's environment: that is the
+# point of oh-spawn's env list), and the fake reads it when no explicit mode was given.
+if [ -n "${OH_FAKE_MODE_FILE:-}" ] && [ -f "$OH_FAKE_MODE_FILE" ]; then
+  mode_content=$(cat "$OH_FAKE_MODE_FILE" 2>/dev/null)
+  [ -z "${OH_FAKE_OPENCODE:-}" ] && OH_FAKE_OPENCODE=$(printf '%s\n' "$mode_content" | awk '{print $1}')
+  case "$mode_content" in *hubself*) OH_FAKE_HUBSELF=1 ;; esac
+fi
 [ "${OH_FAKE_OPENCODE:-${OH_FAKE_CLAUDE:-}}" != hubself ] || { OH_FAKE_HUBSELF=1; OH_FAKE_OPENCODE=${OH_FAKE_OPENCODE:-idle}; }
 [ -z "${OH_FAKE_HUBSELF:-}" ] || oh-hub self --name hub >/dev/null 2>&1   # a hub's opencode records itself and its pane, whatever it does next
 RULE='────────────────────────────── fake ──'
@@ -54,7 +61,7 @@ case "${OH_FAKE_OPENCODE:-${OH_FAKE_CLAUDE:-idle}}" in
       elif [ -z "$k" ]; then name=ENTER
       else name="$k"; fi
       case "$name" in DOWN|UP) [ "$gone" = 1 ] || { printf '\nKEY: %s\n' "$name"; continue; } ;; esac
-      gone=1; printf '\033[2J\033[HKEY: %s\n' "$name"; box
+      gone=1; printf '\nKEY: %s\n' "$name"; box
     done ;;
   dialoganswer) dialog; IFS= read -r _; printf '\033[2J\033[H'; box; while IFS= read -r line; do printf 'GOT: %s\n' "$line"; box; done ;;  # answered once, then idle
   dialogprompt) printf '\n%s\n Do you want to proceed?\n 1. Yes   2. No   Esc to cancel\n❯\xc2\xa0\n%s\n  footer line\n' "$RULE" "$RULE"; cat ;;

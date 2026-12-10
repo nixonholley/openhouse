@@ -14,12 +14,12 @@ oh-manifest add bogus path=/x 2>/dev/null; assert_status "refuses unknown kind" 
 oh-manifest add dir path="$T_TMP/nl
 x" 2>/dev/null; assert_status "refuses a newline" $? 4
 oh-manifest add dir "$T_TMP/x" 2>/dev/null; assert_status "refuses an argument without =" $? 4
-oh-manifest add tmux socket="$T_TMP/s" pane=bad agent=a 2>/dev/null; assert_status "refuses a bad pane id" $? 4
+oh-manifest add kitty socket="$T_TMP/s" pane=bad agent=a 2>/dev/null; assert_status "refuses a bad pane id" $? 4
 oh-manifest add process pid=abc 2>/dev/null; assert_status "refuses a non-numeric pid" $? 4
 oh-manifest add remote host=-oProxyCommand=x path=/home/u/x/y 2>/dev/null; assert_status "refuses an option-like host" $? 4
 # bash 3.2's letter ranges follow the locale: under en_US.UTF-8 `[a-z]` takes é, ß and capitals. Each check runs under both.
 for loc in C en_US.UTF-8; do
-  (export LC_ALL=$loc; oh-manifest add tmux socket="$T_TMP/s" pane=%1 agent=é 2>/dev/null); assert_status "refuses a non-ASCII agent under $loc" $? 4
+  (export LC_ALL=$loc; oh-manifest add kitty socket="$T_TMP/s" pane=1 agent=é 2>/dev/null); assert_status "refuses a non-ASCII agent under $loc" $? 4
   (export LC_ALL=$loc; oh-manifest add remote host=hé path=/home/u/x/y 2>/dev/null); assert_status "refuses a non-ASCII host under $loc" $? 4
   (export LC_ALL=$loc; oh-manifest add worktree path="$T_TMP/wtl" base=ß 2>/dev/null); assert_status "refuses a non-ASCII base under $loc" $? 4
 done
@@ -34,16 +34,15 @@ kill $p; wait $p 2>/dev/null
 oh-manifest add process pid=$p 2>/dev/null; assert_status "refuses a dead pid" $? 4
 oh-manifest drop "$id"; assert_eq "drop removes" "$(oh-manifest list --kind dir | wc -l | tr -d ' ')" "0"
 oh-manifest drop nosuchid 2>/dev/null; assert_status "drop of an unknown id is refused" $? 4
-# a tmux entry records its pane's process and that process's start time: pane ids start again at %0 on a new server,
+# a kitty entry records its pane's process and that process's start time: pane ids start again on a new instance,
 # so cleanup tells a recorded pane from another one that later took its id
-tmux -S "$OH_TMUX_SOCKET" new-session -d -s m 'sleep 300'
-mp=$(tmux -S "$OH_TMUX_SOCKET" display-message -p -t m '#{pane_id}'); mpp=$(tmux -S "$OH_TMUX_SOCKET" display-message -p -t m '#{pane_pid}')
-oh-manifest add tmux socket="$OH_TMUX_SOCKET" pane="$mp" agent=a >/dev/null; assert_status "add tmux" $? 0
-line=$(oh-manifest list --kind tmux)
+mp=$(kitty @ --to "$OH_KITTY_ADDRESS" launch --type tab --tab-title m --title m -- bash -c 'sleep 300'); mpp=$(kitty @ --to "$OH_KITTY_ADDRESS" ls | jq -r --arg n "$mp" '[.[].tabs[].windows[] | select((.id|tostring) == $n)][0].pid')
+oh-manifest add kitty socket="$OH_KITTY_ADDRESS" pane="$mp" agent=a >/dev/null; assert_status "add kitty" $? 0
+line=$(oh-manifest list --kind kitty)
 assert_eq "pane process captured" "$(printf '%s' "$line" | jq -r .pane_pid)" "$mpp"
 assert_eq "pane start time captured" "$(printf '%s' "$line" | jq -r .pane_started)" "$(LC_ALL=C ps -o lstart= -p "$mpp" | sed 's/^ *//;s/ *$//')"
-oh-manifest add tmux socket="$OH_TMUX_SOCKET" pane=%99 agent=a 2>/dev/null; assert_status "refuses a pane the server does not have" $? 4
-assert_eq "...and records nothing" "$(oh-manifest list --kind tmux | wc -l | tr -d ' ')" "1"
+oh-manifest add kitty socket="$OH_KITTY_ADDRESS" pane=99999 agent=a 2>/dev/null; assert_status "refuses a pane the instance does not have" $? 4
+assert_eq "...and records nothing" "$(oh-manifest list --kind kitty | wc -l | tr -d ' ')" "1"
 
 # path safety
 oh-manifest add dir path="$T_TMP" 2>/dev/null; assert_status "refuses the project's parent" $? 4

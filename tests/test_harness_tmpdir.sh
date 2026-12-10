@@ -44,7 +44,7 @@ done
 
 echo "-- t_teardown removes only a harness folder"
 td() {  # td <folder>: a teardown whose T_TMP is that folder, in a shell of its own, started from the scratch folder; sets ERR
-  ERR=$(cd "$SCR" && OH_TMUX_SOCKET="$SCR/none.sock" bash -c '. "$1"; T_TMP="$2"; t_teardown; echo "T_TMP=[$T_TMP]"' _ "$LIB" "$1" 2>&1 </dev/null)
+  ERR=$(cd "$SCR" && OH_KITTY_ADDRESS="unix:$SCR/none.sock" bash -c '. "$1"; T_TMP="$2"; t_teardown; echo "T_TMP=[$T_TMP]"' _ "$LIB" "$1" 2>&1 </dev/null)
 }
 PLAIN="$T_TMP/plain"; mkdir -p "$PLAIN"; : > "$PLAIN/keep"; : > "$PLAIN/run.owner"   # even one that holds a run.owner
 td "$PLAIN"; [ -e "$PLAIN/keep" ] && ok "a folder not named hhtest.?????? is not removed" || bad "a plain folder was removed"

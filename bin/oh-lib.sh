@@ -176,43 +176,47 @@ oh_json_get() {  # oh_json_get <file> <jq path>: the root-owned jq (OH_JQ, set b
   if [ -n "${OH_JQ:-}" ]; then "$OH_JQ" -r "$2 // empty" "$1" 2>/dev/null; else jq -r "$2 // empty" "$1" 2>/dev/null; fi
 }
 oh_registry_dir() { printf '%s/registry/panes\n' "$(oh_home)"; }
-oh_pane_key() {  # oh_pane_key <socket> <pane id> -> filename-safe key
+oh_pane_key() {  # oh_pane_key <address> <window id> -> filename-safe key
   printf '%s' "$1|$2" | shasum | cut -c1-16
 }
-oh_tmux() { if [ -n "${OH_TMUX_SOCKET:-}" ]; then tmux -S "$OH_TMUX_SOCKET" "$@"; else tmux "$@"; fi; }
+# kitty's remote control: every kitty command goes through oh_kitty. The address is OH_KITTY_ADDRESS (the test seam, and what
+# oh-spawn exports into windows), else KITTY_LISTEN_ON, which kitty sets inside every window, else the controlling terminal
+# (which only works for a process inside a kitty window). A record names the instance it lives in; oh_kitty_on reaches it.
+# Inside a window, KITTY_LISTEN_ON and KITTY_WINDOW_ID say the instance and the window (which tmux spelled $TMUX and $TMUX_PANE).
+oh_kitty() { local a="${OH_KITTY_ADDRESS:-${KITTY_LISTEN_ON:-}}"; if [ -n "$a" ]; then kitty @ --to "$a" "$@"; else kitty @ "$@"; fi; }
+# oh_kitty_on <address, or empty for openhouse's own instance> <kitty args>...: the one way to reach a window on the instance it was recorded on
+oh_kitty_on() { local s="$1"; shift; if [ -n "$s" ]; then kitty @ --to "$s" "$@"; else oh_kitty "$@"; fi; }
 OH_AWAY_VARS="OH_AWAY_BYPASS OH_AWAY_HUB OH_AWAY_MCP_ALLOW OH_AWAY_CHROME"
-oh_tmux_unmarked() { if [ -n "${OH_TMUX_SOCKET:-}" ]; then /usr/bin/env -u OH_AWAY_BYPASS -u OH_AWAY_HUB -u OH_AWAY_MCP_ALLOW -u OH_AWAY_CHROME tmux -S "$OH_TMUX_SOCKET" "$@"; else /usr/bin/env -u OH_AWAY_BYPASS -u OH_AWAY_HUB -u OH_AWAY_MCP_ALLOW -u OH_AWAY_CHROME tmux "$@"; fi; }   # a tmux call whose client environment (copied into a new server) lacks the away variables
-# oh_tmux_on <socket, or empty for openhouse's own server> <tmux args>...: the one way to reach a session's pane on the server
-# it was recorded on (team.json .socket), which is not always openhouse's own
-oh_tmux_on() { local s="$1"; shift; if [ -n "$s" ]; then tmux -S "$s" "$@"; else oh_tmux "$@"; fi; }
-# A pane is identified by its process and that process's start time: a pane id alone is handed out again by a restarted
-# tmux server. These three are the only place that is read and compared (the registry's writer and hook, the manifest
+# A window is identified by its process and that process's start time: a window id alone is handed out again by a restarted
+# kitty. These three are the only place that is read and compared (the registry's writer and hook, the manifest
 # and cleanup use them).
-oh_pane_pid() { tmux -S "$1" display-message -p -t "$2" '#{pane_pid}' 2>/dev/null | grep -E '^[0-9]+$'; }   # oh_pane_pid <socket> <pane>: empty when the server has no such pane
-oh_pane_identity() {  # oh_pane_identity <socket> <pane>: "<pid><TAB><start time>", or fails when the pane cannot be read
+oh_window_tab() {  # oh_window_tab <address, or empty> <window id>: the title of the tab that holds the window, or fails
+  oh_kitty_on "$1" ls 2>/dev/null | jq -r --arg n "$2" '[.[].tabs[] | select([.windows[] | .id|tostring] | index($n))][0] // empty | .title' 2>/dev/null
+}
+oh_window_title() {  # oh_window_title <address, or empty> <window id>: the window's own title
+  oh_kitty_on "$1" ls 2>/dev/null | jq -r --arg n "$2" '[.[].tabs[].windows[] | select((.id|tostring) == $n)][0] // empty | .title' 2>/dev/null
+}
+oh_window_cwd() {  # oh_window_cwd <address, or empty> <window id>: the cwd of the window
+  oh_kitty_on "$1" ls 2>/dev/null | jq -r --arg n "$2" '[.[].tabs[].windows[] | select((.id|tostring) == $n)][0] // empty | .cwd' 2>/dev/null
+}
+oh_socket_exists() {  # oh_socket_exists <address>: 0 when the instance's unix socket is there (unix:-prefixed) 
+  case "$1" in unix:*) [ -S "${1#unix:}" ] ;; *) [ -S "$1" ] ;; esac
+}
+oh_pane_exists() { oh_kitty_on "$1" ls 2>/dev/null | jq -r --arg n "$2" '[.[].tabs[].windows[] | select((.id|tostring) == $n)][0] // empty | .id' 2>/dev/null | grep -E '^[0-9]+$'; }   # oh_pane_exists <address> <window id>: the id when the window is there, or fails
+oh_pane_pid() { oh_kitty_on "$1" ls 2>/dev/null | jq -r --arg n "$2" '[.[].tabs[].windows[] | select((.id|tostring) == $n)][0] // empty | .pid' 2>/dev/null | grep -E '^[0-9]+$'; }   # oh_pane_pid <address> <window id>: empty when the instance has no such window
+oh_pane_identity() {  # oh_pane_identity <address> <window id>: "<pid><TAB><start time>", or fails when the window cannot be read
   local pid; pid=$(oh_pane_pid "$1" "$2") || return 1
   printf '%s\t%s\n' "$pid" "$(oh_lstart "$pid")"
 }
-oh_pane_is() {  # oh_pane_is <socket> <pane> <pid> <started>: 0 it is that pane, 1 the pane is another (or the record is empty), 2 the pane cannot be read
-  local cur; cur=$(oh_pane_pid "$1" "$2") || return 2
-  [ -n "$3" ] && [ -n "$4" ] && [ "$cur" = "$3" ] && oh_lstart_is "$cur" "$4"
-}
-oh_opencode_ancestor() {  # oh_opencode_ancestor [pid]: the nearest opencode process at or above pid (default: this process), or fails
-  local p="${1:-$$}" i=0
-  while [ -n "$p" ] && [ "$p" -gt 1 ] 2>/dev/null && [ "$i" -lt 64 ]; do
-    oh_is_opencode "$p" && { echo "$p"; return 0; }
-    p=$(/bin/ps -o ppid= -p "$p" 2>/dev/null); p=${p//[[:space:]]/}; i=$((i + 1))
-  done
-  return 1
-}
-oh_opencode_is() {  # oh_opencode_is <pid> <started>: that very process (not a reused pid), still opencode
-  [ -n "$1" ] && [ -n "$2" ] && oh_alive "$1" && oh_lstart_is "$1" "$2" && oh_is_opencode "$1"
+oh_recorded_pane_is() {  # oh_recorded_pane_is <address> <window id> <pid> <started>: is a recorded pane still that window? 0 yes; 1 no; 2 cannot tell
+  [ -n "$3" ] && oh_alive "$3" && oh_lstart_is "$3" "$4" || return 1
+  oh_pane_is "$1" "$2" "$3" "$4"
 }
 # The one place openhouse stops a process it did not just start: an opencode whose working line has not moved for 15 minutes, by
 # `oh-hub recover`, while the owner's delegate file is valid and the hub carries the away marker. It is never a pattern or a name:
 # only the recorded pid, while that pid still has its recorded start time and is still opencode, and never an opencode above the caller
 # (the hub's own), and only an opencode that has the pane's own process at or above it: the screen read is the pane's, so a record that ties
-# one pane's frozen screen to another live opencode stops nothing. oh_stop_hung <pid> <started> <socket> <pane> <secs>: 0 stopped (or no
+# one pane's frozen screen to another live opencode stops nothing. oh_stop_hung <pid> <started> <address> <pane> <secs>: 0 stopped (or no
 # longer that process); 1 not that process, or not under that pane, nothing sent; 2 the pane no longer shows a working line of <secs>,
 # nothing sent; 3 still running after KILL. Before TERM the pid, the start time, the pane and the screen are read again; TERM, up to
 # 10 s for it to end, then KILL only if the pid is still that process.
@@ -238,14 +242,13 @@ oh_stop_hung() {
   oh_alive "$pid" && oh_lstart_is "$pid" "$started" && return 3
   return 0
 }
-oh_agent_is() {  # oh_agent_is <socket> <pane> <pane pid> <pane started> [<opencode pid> <opencode started>]: 0 the agent is still there, as recorded; 1 it is not; 2 the pane cannot be read
+oh_agent_is() {  # oh_agent_is <address> <pane> <pane pid> <pane started> [<opencode pid> <opencode started>]: 0 the agent is still there, as recorded; 1 it is not; 2 the pane cannot be read
   oh_pane_is "$1" "$2" "$3" "$4"; local rc=$?; [ "$rc" -eq 0 ] || return "$rc"
   [ -z "${5:-}" ] || oh_opencode_is "$5" "${6:-}"
 }
-# Is a team member still running as team.json recorded it? 0 yes; 1 no; 2 cannot tell (its process is alive but no tmux
-# answers for its pane); 3 not on the team, or recorded with no identity. The one check oh-rotate, oh-context and
-# oh-spawn --respawn make. The recorded process is read first: a missing pane reads to tmux as "cannot be read", the same
-# as a server that does not answer, yet after a restart it is simply gone. A spawned agent's pane process is its opencode;
+# Is a team member still running as team.json recorded it? 0 yes; 1 no; 2 cannot tell (its process is alive but the window cannot be read); 3 not on the team, or recorded with no identity. The one check oh-rotate, oh-context and
+# oh-spawn --respawn make. The recorded process is read first: a missing window reads as "cannot be read", the same
+# as an instance that does not answer, yet after a restart it is simply gone. A spawned agent's pane process is its opencode;
 # the --self orchestrator's pane is the owner's shell, so its own opencode is what is checked.
 oh_team_agent_is() {  # oh_team_agent_is <project root> <agent>
   local e socket pane ppid pstarted cpid cstarted
@@ -260,14 +263,22 @@ oh_team_agent_is() {  # oh_team_agent_is <project root> <agent>
   oh_opencode_is "$cpid" "$cstarted" || return 1
   oh_agent_is "$socket" "$pane" "$ppid" "$pstarted" "$cpid" "$cstarted"
 }
-# oh_recorded_pane_is <socket> <pane> <pid> <started>: is a recorded pane still that pane? 0 yes; 1 no; 2 cannot tell. Its
-# process first: a missing pane reads to tmux as "cannot be read", the same as a server that does not answer, yet after a
-# restart it is simply gone. oh_team_agent_is (a spawned agent) and oh-hub (a pane the hub started) both read it here.
-oh_recorded_pane_is() {
-  [ -n "$3" ] && oh_alive "$3" && oh_lstart_is "$3" "$4" || return 1
-  oh_pane_is "$1" "$2" "$3" "$4"
+oh_pane_is() {  # oh_pane_is <address> <window id> <pid> <started>: 0 it is that window, 1 the window is another (or the record is empty), 2 the window cannot be read
+  local cur; cur=$(oh_pane_pid "$1" "$2") || return 2
+  [ -n "$3" ] && [ -n "$4" ] && [ "$cur" = "$3" ] && oh_lstart_is "$cur" "$4"
 }
-oh_socket() { if [ -n "${OH_TMUX_SOCKET:-}" ]; then echo "$OH_TMUX_SOCKET"; else tmux display -p '#{socket_path}'; fi; }
+oh_opencode_ancestor() {  # oh_opencode_ancestor [pid]: the nearest opencode process at or above pid (default: this process), or fails
+  local p="${1:-$$}" i=0
+  while [ -n "$p" ] && [ "$p" -gt 1 ] 2>/dev/null && [ "$i" -lt 64 ]; do
+    oh_is_opencode "$p" && { echo "$p"; return 0; }
+    p=$(/bin/ps -o ppid= -p "$p" 2>/dev/null); p=${p//[[:space:]]/}; i=$((i + 1))
+  done
+  return 1
+}
+oh_opencode_is() {  # oh_opencode_is <pid> <started>: that very process (not a reused pid), still opencode
+  [ -n "$1" ] && [ -n "$2" ] && oh_alive "$1" && oh_lstart_is "$1" "$2" && oh_is_opencode "$1"
+}
+oh_tab_exists() { oh_kitty_on "$1" ls 2>/dev/null | jq -r --arg t "$2" '[.[].tabs[] | select(.title == $t)][0] // empty | .id' 2>/dev/null | grep -E '^[0-9]+$'; }   # oh_tab_exists <address> <tab title>: the id when the tab is there, or fails
 
 # ---- mkdir locks (macOS has no flock). Used by oh-slot and oh-manifest. -------------------------------------------
 # A lock is a directory holding holder.json {pid, lstart, created, ...}. A holder is stale when its pid is dead, when
@@ -422,11 +433,11 @@ OH_DIALOG_TEXT=("Do you trust" "Yes, proceed" "Esc to cancel" "Do you want to" "
 # line. What opencode may draw between the spinner and the prompt box is OH_WORKING_TRAILER_RE (a tip under the spinner, and the
 # right-aligned notices seen in real captures); any other line there makes the screen unknown. Read by oh_pane_working_seconds.
 OH_WORKING_RE='^(✳|✶|✻|✽|✢|·|\*) [A-Za-z-]+(…|\.\.\.) \(([0-9]+h )?([0-9]+m )?[0-9]+s( ·[^)]*)?\)[[:space:]]*$'
-OH_WORKING_TRAILER_RE='^[[:space:]]*(⎿[[:space:]]+Tip: .*|Cursor disconnected|tmux focus-events off .*)$'
+OH_WORKING_TRAILER_RE='^[[:space:]]*(⎿[[:space:]]+Tip: .*|Cursor disconnected)$'
 oh_pane_clean() {  # a pane captured with -e on stdin: drop dim runs (the placeholder), other escapes, and no-break spaces
-  perl -pe 's/\e\[(?:[01];)?2m.*?(?:\e\[(?:0|22)?m|$)//g; s/\e\[[0-9;?]*[A-Za-z]//g; s/\xc2\xa0/ /g'
+  perl -pe 's/\e\[(?:22;)?2m.*?(?:\e\[[0-9;]*m|$)//g; s/\e\[[0-9;?]*[A-Za-z]//g; s/\xc2\xa0/ /g'
 }
-oh_pane_text() { oh_tmux_on "${2:-}" capture-pane -p -e -J -t "$1" 2>/dev/null | oh_pane_clean; }   # oh_pane_text <pane> [socket]
+oh_pane_text() { oh_kitty_on "${2:-}" get-text --ansi --extent all --match "id:$1" 2>/dev/null | oh_pane_clean; }   # oh_pane_text <pane> [address]
 oh_pane_box() {  # a cleaned pane on stdin: the prompt box and what is below it (from the second-to-last rule), else all of it
   local text top
   text=$(cat)
@@ -467,13 +478,35 @@ oh_pane_working_seconds() {  # a pane on stdin: the elapsed seconds on opencode'
   done
   printf '%s\n' "$secs"
 }
-# wait_idle <pane> <seconds still> <max seconds> [socket]: 0 idle, 1 timed out, 3 a dialog on screen (the caller tells the
+# What is typed into a window: one line then Enter, or a named key (the same keys, typed as raw bytes). One helper for every
+# send, so the typing mode and the key mapping live in one place.
+oh_type_line() {  # oh_type_line <pane> <line> [address]: type the line, then Enter
+  printf '%s\r' "$2" | oh_kitty_on "${3:-}" send-text --match "id:$1" --stdin
+}
+oh_send_keys() {  # oh_send_keys <pane> <address> <key...>: type the named keys (Enter, Escape, Up, Down, Left, Right, C-u, or any digit)
+  local pane="$1" sock="$2" k t
+  shift 2
+  for k in "$@"; do
+    case "$k" in
+      Enter|Return) t='\r' ;;
+      Escape|Esc)   t='\x1b' ;;
+      Down)         t='\x1b[B' ;;
+      Up)           t='\x1b[A' ;;
+      Left)         t='\x1b[D' ;;
+      Right)        t='\x1b[C' ;;
+      C-u)          t='\x15' ;;
+      *)            t="$k" ;;
+    esac
+    printf '%b' "$t" | oh_kitty_on "$sock" send-text --match "id:$pane" --stdin
+  done
+}
+# wait_idle <pane> <seconds still> <max seconds> [address]: 0 idle, 1 timed out, 3 a dialog on screen (the caller tells the
 # orchestrator; nothing here ever types into a pane). A dialog that has been still as long as idle must be is told then,
 # not waited out: it does not go away by itself.
 wait_idle() {
   local prev="" cur text still=0 waited=0 rc=1
   while [ "$waited" -lt "$3" ]; do
-    oh_tmux_on "${4:-}" display-message -p -t "$1" '#{pane_id}' >/dev/null 2>&1 || return 1   # the pane is gone
+    oh_pane_exists "${4:-}" "$1" >/dev/null 2>&1 || return 1   # the pane is gone
     text=$(oh_pane_text "$1" "${4:-}")
     cur=$(printf '%s' "$text" | shasum)
     if [ "$cur" = "$prev" ]; then still=$((still + 1)); else still=0; fi
@@ -489,9 +522,9 @@ wait_idle() {
 
 # THE one rotation of a pane, for oh-rotate (an agent) and oh-hub rotate (the hub): wait until the pane is idle, check it is still the
 # one that was recorded, type /compact, wait, then the pickup line. Nothing is typed into a pane that is busy, shows a dialog, or is
-# no longer the recorded one (a pane id is handed out again by a restarted tmux server, and an owner's shell outlives its opencode);
+# no longer the recorded one (a window id is handed out again by a restarted kitty, and an owner's shell outlives its opencode);
 # the identity is checked again before every send, since the wait for an idle pane can last minutes.
-#   oh_rotate_pane <pane> <socket, or empty> <still s> <max s> <settle s> <verify cmd> <pickup cmd>
+#   oh_rotate_pane <pane> <address, or empty> <still s> <max s> <settle s> <verify cmd> <pickup cmd>
 # <verify cmd> returns 0 while the pane is still the recorded one (it says so itself when not); <pickup cmd> prints the line to send,
 # asked after the clear. Returns 0 rotated; 1 never idle (nothing sent); 5 a dialog (nothing sent); 6 not the recorded pane (nothing
 # sent); 7 cleared but never idle again (pickup line not sent).
@@ -500,19 +533,18 @@ oh_rotate_pane() {
   wait_idle "$pane" "$still" "$max" "$sock"; rc=$?
   case "$rc" in 0) ;; 3) return 5 ;; *) return 1 ;; esac
   "$verify" || return 6
-  oh_tmux_on "$sock" send-keys -t "$pane" -l '/compact'; oh_tmux_on "$sock" send-keys -t "$pane" Enter
+  oh_type_line "$pane" "/compact" "$sock"
   sleep "$settle"
   # the UI left /compact on the input line (the last non-blank line of the pane is the footer): clear it and type it again, once
   if oh_pane_text "$pane" "$sock" | oh_pane_prompt_line | grep -Eq '^(│| )*(>|❯) */compact[[:space:]]*$'; then
     "$verify" || return 6
-    oh_tmux_on "$sock" send-keys -t "$pane" C-u
-    oh_tmux_on "$sock" send-keys -t "$pane" -l '/compact'; oh_tmux_on "$sock" send-keys -t "$pane" Enter
+    oh_send_keys "$pane" "$sock" C-u
+    oh_type_line "$pane" "/compact" "$sock"
     sleep "$settle"
   fi
   wait_idle "$pane" 2 "$max" "$sock" || return 7
   "$verify" || return 6
-  oh_tmux_on "$sock" send-keys -t "$pane" -l "$("$pickup")"
-  oh_tmux_on "$sock" send-keys -t "$pane" Enter
+  oh_type_line "$pane" "$("$pickup")" "$sock"
 }
 
 # There is no statusLine in opencode: no context.json, no owner command. The context reading oh-context keeps comes from opencode's own
@@ -562,25 +594,26 @@ oh_handoff_resolve() {
   done < <(printf '%s\n' "$(cd -P "$root" && pwd -P)"; git -C "$root" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')
   OH_HANDOFF_WHY="a handoff lives inside the project (its folder or one of its worktrees): $real"; return 1
 }
-# The plugin's one question: is this process the opencode openhouse registered for the tmux pane it runs in? The project and agent come from the
+# The plugin's one question: is this process the opencode openhouse registered for the kitty window it runs in? The project and agent come from the
 # registry oh-spawn wrote, never from the cwd. 0 with HK_PROJECT and HK_AGENT set; 1 otherwise, and nothing is said. The registry file must
-# still describe THIS pane: a restarted tmux server hands out pane ids again, and a file with no identity (an older format) proves nothing.
-# Another pane, or no identity, removes the stale file; a tmux that cannot answer proves nothing either way, so the file stays. The nearest
-# opencode above the caller must be the recorded one (--self recorded the opencode that called it, the pane's own process being the owner's
-# shell; a spawned agent's pane runs opencode itself, so its pane process is the record). A recorded opencode that is gone makes the file
+# still describe THIS window: a restarted kitty hands out window ids again, and a file with no identity (an older format) proves nothing.
+# Another window, or no identity, removes the stale file; a kitty that cannot answer proves nothing either way, so the file stays. The nearest
+# opencode above the caller must be the recorded one (--self recorded the opencode that called it, the window's own process being the owner's
+# shell; a spawned agent's window runs opencode itself, so its window process is the record). A recorded opencode that is gone makes the file
 # stale and it is removed. One that is alive but is not the nearest is a nested run (an `opencode` call from the agent's own Bash, which
-# inherits the pane): nothing is written and the file stays, for the session it belongs to. /compact keeps the process.
+# inherits the window): nothing is written and the file stays, for the session it belongs to. /compact keeps the process.
 HK_PROJECT=""; HK_AGENT=""
 oh_hook_session() {
-  local socket reg same cpid cstart anc
+  local socket reg same cpid cstart anc w
   HK_PROJECT=""; HK_AGENT=""
-  [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ] || return 1
-  socket="${TMUX%%,*}"
-  reg="$(oh_registry_dir)/$(oh_pane_key "$socket" "$TMUX_PANE").json"
+  socket="${OH_KITTY_ADDRESS:-${KITTY_LISTEN_ON:-}}"
+  w="${KITTY_WINDOW_ID:-}"
+  [ -n "$socket" ] && [ -n "$w" ] || return 1
+  reg="$(oh_registry_dir)/$(oh_pane_key "$socket" "$w").json"
   [ -f "$reg" ] || return 1
   HK_PROJECT=$(oh_json_get "$reg" .project); HK_AGENT=$(oh_json_get "$reg" .agent)
   [ -n "$HK_PROJECT" ] && [ -n "$HK_AGENT" ] && [ -d "$HK_PROJECT" ] || { HK_PROJECT=""; HK_AGENT=""; return 1; }
-  oh_pane_is "$socket" "$TMUX_PANE" "$(oh_json_get "$reg" .pane_pid)" "$(oh_json_get "$reg" .pane_started)"; same=$?
+  oh_pane_is "$socket" "$w" "$(oh_json_get "$reg" .pane_pid)" "$(oh_json_get "$reg" .pane_started)"; same=$?
   [ "$same" -ne 2 ] || { HK_PROJECT=""; HK_AGENT=""; return 1; }
   [ "$same" -eq 0 ] || { rm -f "$reg"; HK_PROJECT=""; HK_AGENT=""; return 1; }
   cpid=$(oh_json_get "$reg" .opencode_pid); cstart=$(oh_json_get "$reg" .opencode_started)
@@ -882,9 +915,9 @@ oh_dialog_parse() {  # a pane captured with -e on stdin: JSON {kind, text, optio
   fp=$(printf '%s' "$json" | jq -r '.text' | shasum | cut -d' ' -f1)
   printf '%s' "$json" | jq -c --arg f "$fp" '. + {fingerprint:$f}'
 }
-oh_pane_dialog() {  # oh_pane_dialog <socket, or empty for openhouse's own server> <pane>: oh_dialog_parse of that pane; 1 when it cannot be read
+oh_pane_dialog() {  # oh_pane_dialog <address, or empty for openhouse's own instance> <pane>: oh_dialog_parse of that pane; 1 when it cannot be read
   local t
-  t=$(oh_tmux_on "$1" capture-pane -p -e -J -t "$2" 2>/dev/null) || return 1
+  t=$(oh_kitty_on "$1" get-text --ansi --extent all --match "id:$2" 2>/dev/null) || return 1
   printf '%s\n' "$t" | oh_dialog_parse
 }
 
@@ -1222,7 +1255,7 @@ oh_chrome_caller() {  # 0 the caller's opencode carries the Chrome grant (OH_AWA
   local pid; pid=$(oh_opencode_ancestor) || return 1
   oh_env_has "$pid" OH_AWAY_CHROME=1
 }
-oh_bypass_launch() {  # oh_bypass_launch <project root> [chrome: ignored, Chrome does not exist in opencode]: OH_BP_ENVS (tmux -e) and OH_BP_ARGS (opencode flags) for an away launch; call only after oh_check_mode
+oh_bypass_launch() {  # oh_bypass_launch <project root> [chrome: ignored, Chrome does not exist in opencode]: OH_BP_ENVS (launch --env) and OH_BP_ARGS (opencode flags) for an away launch; call only after oh_check_mode
   oh_delegate_for_project "$1" || return 1
   OH_BP_ENVS=(-e "OH_AWAY_BYPASS=1" -e "OH_AWAY_HUB=$OH_DG_HUB" -e "OH_AWAY_MCP_ALLOW=$OH_DG_MCP")
   OH_BP_ARGS=(--auto)
@@ -1240,34 +1273,32 @@ oh_is_model_name() {  # oh_is_model_name <value>: 0 when it is one
   case "$1" in ''|-*|*[!${OH_LOWER}${OH_UPPER}${OH_DIGITS}._\[\]-]*) return 1 ;; esac
   return 0
 }
-# oh_open_window <tmux session> <window name> <cwd> <command> [-e VAR=value]...: a window in that session, which is made when
-# it does not exist; prints the new pane. The one place oh-spawn and oh-hub open a pane.
-oh_away_envs_complete() {  # after oh_bypass_launch (or none): every away variable the launch did not set is passed empty (-e VAR=), so a tmux session environment can never supply one
+# oh_open_window <tab> <window name> <cwd> <command> [-e VAR=value]...: a window in the tab, which is made when it does not
+# exist; prints the new pane. The one place oh-spawn and oh-hub open a window. kitty windows never inherit the caller's environment
+# (kitty's own is what they start with, plus the --env values), so no away variable can leak from the caller into one.
+oh_away_envs_complete() {  # after oh_bypass_launch (or none): every away variable the launch did not set is passed empty (--env VAR=), so a kitty environment can never supply one
   local v
   for v in $OH_AWAY_VARS; do case " ${OH_BP_ENVS[*]-} " in *" $v="*) ;; *) OH_BP_ENVS+=(-e "$v=") ;; esac; done
 }
 oh_open_window() {
-  local s="$1" n="$2" c="$3" cmd="$4" pane a prev="" v; shift 4
-  # A tmux server started by a marked caller copies that caller's whole environment into its GLOBAL environment, and every later pane
-  # of any mode would inherit it: the server is started without the three away variables, a server already holding them is cleaned,
-  # and a bypass agent gets its own through -e.
-  for v in $OH_AWAY_VARS; do oh_tmux set-environment -g -u "$v" 2>/dev/null; done
-  if oh_tmux has-session -t "=$s" 2>/dev/null; then
-    # the target session's own environment too: a session that set one of them (tmux set-environment) would hand it to every window opened in it
-    for v in $OH_AWAY_VARS; do oh_tmux set-environment -t "=$s" -u "$v" 2>/dev/null; done
-    oh_tmux new-window -d -P -F '#{pane_id}' -t "=$s:" -n "$n" -c "$c" "$@" "$cmd"
+  local tab="$1" n="$2" c="$3" cmd="$4" pane envargs
+  shift 4
+  envargs=()
+  while [ $# -gt 0 ]; do
+    case "$1" in -e) envargs+=(--env "$2"); shift 2 ;; *) shift ;; esac
+  done
+  if oh_tab_exists "" "$tab" >/dev/null 2>&1; then
+    pane=$(oh_kitty launch --match "title:$tab" --title "$n" --cwd "$c" --keep-focus "${envargs[@]}" -- bash -c "$cmd") || return $?
   else
-    pane=$(oh_tmux_unmarked new-session -d -P -F '#{pane_id}' -s "$s" -n "$n" -c "$c" "$@" "$cmd") || return $?
-    # -e on new-session sets the SESSION's environment, which every later window of it would inherit: the away marker of a bypass agent,
-    # say, reaching an agent that is not in bypass. These variables belong to this one process, which already has them.
-    for a in "$@"; do [ "$prev" = -e ] && oh_tmux set-environment -t "=$s" -u "${a%%=*}" 2>/dev/null; prev=$a; done
-    printf '%s\n' "$pane"
+    pane=$(oh_kitty launch --type tab --tab-title "$tab" --title "$n" --cwd "$c" --keep-focus "${envargs[@]}" -- bash -c "$cmd") || return $?
   fi
+  case "$pane" in ''|*[!0-9]*) return 1 ;; esac
+  printf '%s\n' "$pane"
 }
-oh_pane_question() {  # oh_pane_question <socket, or empty for openhouse's own server> <pane>: 0 when a dialog waits on its screen
+oh_pane_question() {  # oh_pane_question <address, or empty for openhouse's own instance> <pane>: 0 when a dialog waits on its screen
   local t
   [ -n "$2" ] || return 1
-  t=$(oh_tmux_on "$1" capture-pane -p -e -J -t "$2" 2>/dev/null) || return 1
+  t=$(oh_kitty_on "$1" get-text --ansi --extent all --match "id:$2" 2>/dev/null) || return 1
   printf '%s\n' "$t" | oh_pane_idle_text; [ $? -eq 3 ]
 }
 # ---- the delete guard's one predicate: bin/guard/{rm,find,rsync} and the rm hook both ask these two ---------------------------------------

@@ -4,17 +4,17 @@
 . "$(dirname "$0")/lib.sh"
 . "$OH_REPO_ROOT/bin/oh-lib.sh"
 t_setup
-env -u OPENHOUSE_HOME tmux -S "$OH_TMUX_SOCKET" new-session -d -s keep 'sleep 600'
+t_keep_tab keep
 H="$T_TMP/work"; mkdir -p "$H"; H=$(cd "$H" && pwd -P)
 hub() { (cd "$H" && oh-hub "$@"); }
 P="$H/$T_HUB"
-paneof() { oh_tmux list-panes -t "=$1" -F '#{pane_id}' | head -1; }
-screen() { oh_tmux capture-pane -p -J -S - -t "$(paneof "$1")"; }
+paneof() { kitty @ --to "$OH_KITTY_ADDRESS" ls | jq -r --arg t "$1" '[.[].tabs[] | select(.title == $t)][0].windows[0].id // empty'; }
+screen() { t_screen "$(paneof "$1")"; }
 log() { cat "$P/rotate.log" 2>/dev/null; }
 assert_not() { case "$2" in *"$3"*) bad "$1" ;; *) ok "$1" ;; esac; }
-startfake() {  # startfake <mode>: the hub in tmux, its Claude a stand-in in that mode that records the pane
-  oh_tmux kill-session -t =hub 2>/dev/null
-  oh_tmux set-environment -g OH_FAKE_OPENCODE "$1"; oh_tmux set-environment -g OH_FAKE_HUBSELF 1; hub start >/dev/null 2>&1; oh_tmux set-environment -g -u OH_FAKE_OPENCODE; oh_tmux set-environment -g -u OH_FAKE_HUBSELF
+startfake() {  # startfake <mode>: the hub in a kitty tab, its Claude a stand-in in that mode that records the pane
+  kitty @ --to "$OH_KITTY_ADDRESS" close-tab --match "title:hub" 2>/dev/null
+  printf '%s hubself' "$1" > "$OPENHOUSE_HOME/test-fake-mode"; hub start >/dev/null 2>&1; rm -f "$OPENHOUSE_HOME/test-fake-mode"
   local p i=0; p=$(paneof hub)
   while [ "$(jq -r '.pane // empty' "$P/hub.json" 2>/dev/null)" != "$p" ] && [ "$i" -lt 20 ]; do sleep 0.5; i=$((i + 1)); done
 }
@@ -34,9 +34,9 @@ assert_contains "the handoff template has a START HERE block" "$(cat "$PLUGIN_DI
 
 # ---- one code path with oh-rotate ----
 for f in oh-rotate oh-hub; do
-  case "$(cat "$OH_REPO_ROOT/bin/$f")" in *"'/compact'"*) bad "bin/$f types /compact itself: the send belongs to oh-lib.sh" ;; *) ok "bin/$f has no copy of the /clear send" ;; esac
+  if grep -q '"/compact"' "$OH_REPO_ROOT/bin/$f"; then bad "bin/$f types /compact itself: the send belongs to oh-lib.sh"; else ok "bin/$f has no copy of the /clear send"; fi
 done
-case "$(cat "$OH_REPO_ROOT/bin/oh-lib.sh")" in *"'/compact'"*) ok "oh-lib.sh holds the one send" ;; *) bad "oh-lib.sh has no /clear send" ;; esac
+if grep -q '"/compact"' "$OH_REPO_ROOT/bin/oh-lib.sh"; then ok "oh-lib.sh holds the one send"; else bad "oh-lib.sh has no /clear send"; fi
 
 # ---- rotate ----
 hub rotate >/dev/null 2>&1; assert_status "rotate with no hub pane recorded" $? 2
@@ -94,7 +94,7 @@ rm -f "$H/$T_STATE/$T_CUSTOM/rules/hub-pickup.md"
 # the shared rotation checks the identity before it types /compact, not only after the wait
 vno() { return 1; }; pk() { echo x; }
 startfake hubself
-oh_rotate_pane "$(jq -r .pane "$P/hub.json")" "$OH_TMUX_SOCKET" 2 6 1 vno pk; assert_status "an identity that fails before the clear exits 6" $? 6
+oh_rotate_pane "$(jq -r .pane "$P/hub.json")" "$OH_KITTY_ADDRESS" 2 6 1 vno pk; assert_status "an identity that fails before the clear exits 6" $? 6
 assert_not "...and nothing was typed" "$(screen hub)" "/compact"
 
 # only on idle: a busy pane is never typed into
@@ -123,7 +123,7 @@ setrec '.opencode_started = "Mon Jan  1 00:00:00 2001"'
 hub rotate --still 2 --settle 1 --max 6 >/dev/null 2>&1; sleep 3
 assert_not "an opencode that is not the recorded one gets nothing" "$(screen hub)" "/compact"
 cp "$T_TMP/hub.json.saved" "$P/hub.json"
-oh_tmux kill-session -t =hub
+kitty @ --to "$OH_KITTY_ADDRESS" close-tab --match "title:hub" 2>/dev/null
 hub rotate --still 2 --settle 1 --max 6 >/dev/null 2>&1; assert_status "a pane that is gone" $? 2
 
 # ---- context: the hub's own level, for the rotation check ----

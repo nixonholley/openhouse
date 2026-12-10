@@ -1,7 +1,7 @@
 #!/bin/bash -p
-# Start an agent in tmux with its role, rules and (optionally) its own worktree; or, with --self, register the calling
-# pane as the orchestrator. Takes no command to run: it always starts `opencode`. Never answers a dialog.
-# Exit: 2 no project or no tmux pane, 3 .openhouse tracked, 4 refused value, 5 a dialog needs a person, 1 never idle,
+# Start an agent in kitty with its role, rules and (optionally) its own worktree; or, with --self, register the calling
+# window as the orchestrator. Takes no command to run: it always starts `opencode`. Never answers a dialog.
+# Exit: 2 no project or no kitty window, 3 .openhouse tracked, 4 refused value, 5 a dialog needs a person, 1 never idle,
 # 64 usage.
 set -u
 # Privileged mode: no BASH_ENV, no functions from the environment, and a fixed bash (oh_check_mode below grants bypass). Siblings are
@@ -50,7 +50,7 @@ if [ -n "$close" ]; then
   [ "$(printf '%s' "$entry" | jq -r '.opencode_pid // empty')" = "" ] || oh_die 4 "$close is the orchestrator: it is never closed"
   oh_team_agent_is "$ROOT" "$close"; case $? in
     0) oh_die 4 "$close is running (pane $(printf '%s' "$entry" | jq -r .pane)): end it first (its pane must be gone), then close it" ;;
-    2) oh_die 4 "cannot tell whether $close is running (its process is alive but no tmux answers for its pane); not closed" ;;
+    2) oh_die 4 "cannot tell whether $close is running (its process is alive but kitty answers nothing for its window); not closed" ;;
     3) oh_die 4 "$close was recorded with no identity, so nothing proves it stopped; not closed" ;;
   esac
   csock=$(printf '%s' "$entry" | jq -r '.socket // empty'); cpane=$(printf '%s' "$entry" | jq -r '.pane // empty')
@@ -58,7 +58,7 @@ if [ -n "$close" ]; then
   for f in "$(oh_registry_dir)"/*.json; do   # this project's registry file of this agent, whatever pane it names
     [ -f "$f" ] && [ "$(oh_json_get "$f" .project)" = "$ROOT" ] && [ "$(oh_json_get "$f" .agent)" = "$close" ] && rm -f "$f"
   done
-  "$OH_BIN/oh-manifest" list --kind tmux | jq -r --arg a "$close" --arg s "$csock" --arg p "$cpane" 'select(.agent == $a and .pane == $p and (.socket == $s or $s == "")) | .id' \
+  "$OH_BIN/oh-manifest" list --kind kitty | jq -r --arg a "$close" --arg s "$csock" --arg p "$cpane" 'select(.agent == $a and .pane == $p and (.socket == $s or $s == "")) | .id' \
     | while IFS= read -r id; do "$OH_BIN/oh-manifest" drop "$id" >/dev/null; done
   echo "$OH_PREFIX: closed $close (its worktree, branch and handoff are kept)"
   exit 0
@@ -80,17 +80,18 @@ if [ -n "$respawn" ]; then
   [ -z "$(rec opencode_pid)" ] || oh_die 4 "$respawn is the orchestrator: it registers again in its own session with oh-spawn --self --agent $respawn"
   oh_team_agent_is "$ROOT" "$respawn"; case $? in
     0) oh_die 4 "$respawn is running as recorded; nothing to respawn" ;;
-    2) oh_die 4 "cannot tell whether $respawn is running (its process is alive but no tmux answers for its pane); not respawned" ;;
+    2) oh_die 4 "cannot tell whether $respawn is running (its process is alive but kitty answers nothing for its window); not respawned" ;;
     3) oh_die 4 "$respawn was recorded with no identity, so nothing proves it stopped; not respawned" ;;
   esac
-  # every tmux call of this respawn goes to the server the agent was recorded on (team.json .socket), not the caller's own: the agents of a
-  # project may live on a second tmux server. A record that is no absolute path to an existing socket (its server is gone) leaves the caller's.
+  # every kitty call of this respawn goes to the instance the agent was recorded on (team.json .socket), not the caller's own: the agents of a
+  # project may live on a second kitty instance. A record that is not an address of an existing instance (its instance is gone) leaves the caller's.
   rsock=$(rec socket)
   case "$rsock" in
-    /*) if [ -S "$rsock" ]; then export OH_TMUX_SOCKET="$rsock"
-        else echo "$OH_PREFIX: $respawn's recorded tmux socket $rsock is not there; respawning on the caller's tmux server" >&2; fi ;;
+    unix:/*) if oh_socket_exists "$rsock"; then export OH_KITTY_ADDRESS="$rsock"
+        else echo "$OH_PREFIX: $respawn's recorded kitty address $rsock is not there; respawning on the caller's kitty" >&2; fi ;;
+    unix:*) echo "$OH_PREFIX: $respawn's recorded kitty address is not an absolute path; respawning on the caller's kitty" >&2 ;;
     '') ;;
-    *) echo "$OH_PREFIX: $respawn's recorded tmux socket is not an absolute path; respawning on the caller's tmux server" >&2 ;;
+    *) echo "$OH_PREFIX: $respawn's recorded kitty address is not one openhouse knows; respawning on the caller's kitty" >&2 ;;
   esac
   # --mode may only tighten what was recorded (a restart out of bypass, say): a looser or equal mode, or one openhouse does not know, is refused
   recmode=$(rec mode)
@@ -115,14 +116,14 @@ if [ "$self" = 1 ]; then
   # the owner's hub, when the owner talks to this orchestrator through it: every pickup line names it (oh_pickup_line)
   [ -z "$hub" ] || oh_is_session_name "$hub" || oh_die 4 "--hub must be one line of letters, digits, space, - _ . ( ), at most 64: $hub"
   [ -z "$hub" ] || [ "$nohub" = 0 ] || oh_die 64 "--hub and --no-hub together"
-  [ -n "${TMUX_PANE:-}" ] || oh_die 2 "--self must run inside the tmux pane to register"
+  [ -n "${KITTY_WINDOW_ID:-}" ] || oh_die 2 "--self must run inside the kitty window to register"
   ROOT=$(oh_project_root) || exit $?
   oh_ensure_state || exit $?
   export OH_PROJECT="$ROOT"
-  pane="$TMUX_PANE"
-  "$OH_BIN/oh-manifest" list --kind tmux | jq -e --arg a "$agent" 'select(.agent == $a)' >/dev/null \
+  pane="$KITTY_WINDOW_ID"
+  "$OH_BIN/oh-manifest" list --kind kitty | jq -e --arg a "$agent" 'select(.agent == $a)' >/dev/null \
     && oh_die 4 "$agent belongs to a pane openhouse spawned; --self would re-point it at this one"
-  socket=$(oh_tmux display-message -p -t "$pane" '#{socket_path}') || exit $?
+  socket="${OH_KITTY_ADDRESS:-${KITTY_LISTEN_ON:-}}"
   mode="" ; model=""; effort=""; session=""; branch=""; wt=""
 else
   [ -z "$oname" ] || oh_die 64 "--name is for --self only"
@@ -239,11 +240,10 @@ if [ ! -f "$hfile" ]; then
     "$agent" "$project" "$agent" "$(oh_orchestrator_name "$ROOT")" "$OH_STATE_DIR" "$agent" > "$hfile"
 fi
 
-# No --session: an agent goes beside the pane that spawns it (the orchestrator's own tmux session), when that pane is on the server
-# the agent is spawned on; outside tmux, or on another server, it goes to the project's own session as before.
-if [ -z "$session" ] && [ -n "${TMUX_PANE:-}" ] && [ -n "${TMUX:-}" ]; then
-  here=$(oh_tmux display-message -p -t "$TMUX_PANE" '#{socket_path}'$'\t''#{session_name}' 2>/dev/null) || here=""
-  [ -n "$here" ] && [ "${here%%$'\t'*}" = "${TMUX%%,*}" ] && session="${here#*$'\t'}"
+# No --session: an agent goes beside the window that spawns it (the orchestrator's own kitty tab), when that window is on the
+# instance the agent is spawned on; outside kitty, or on another instance, it goes to the project's own tab as before.
+if [ -z "$session" ] && [ -n "${KITTY_WINDOW_ID:-}" ] && [ -n "${KITTY_LISTEN_ON:-}" ]; then
+  session=$(oh_window_tab "$KITTY_LISTEN_ON" "$KITTY_WINDOW_ID" 2>/dev/null)
 fi
 session=${session:-oh-$(oh_project_key "$ROOT")}
 # exec: the pane's own process must BE opencode, not a shell that happens to exec its last command; a shell that does not
@@ -290,10 +290,10 @@ if [ "$mode" = bypassPermissions ]; then oh_bypass_launch "$ROOT" "$chrome" || o
 cmd="$(oh_guard_launch)exec $(printf '%q ' opencode ${extra[@]+"${extra[@]}"} ${OH_BP_ARGS[@]+"${OH_BP_ARGS[@]}"})"
 oh_away_envs_complete
 envs=(-e "OH_AGENT=$agent" -e "OH_PROJECT=$ROOT" -e "OPENHOUSE_HOME=$(oh_home)" ${OH_BP_ENVS[@]+"${OH_BP_ENVS[@]}"})
-[ -n "${OH_TMUX_SOCKET:-}" ] && envs+=(-e "OH_TMUX_SOCKET=$OH_TMUX_SOCKET")
+[ -n "${OH_KITTY_ADDRESS:-}" ] && envs+=(-e "OH_KITTY_ADDRESS=$OH_KITTY_ADDRESS")
 pane=$(oh_open_window "$session" "$agent" "$cwd" "$cmd" "${envs[@]}") || exit $?
-socket=$(oh_tmux display-message -p -t "$pane" '#{socket_path}') || exit $?
-"$OH_BIN/oh-manifest" add tmux socket="$socket" pane="$pane" agent="$agent" >/dev/null || exit $?   # first: what is on the manifest can be cleaned up
+socket="${OH_KITTY_ADDRESS:-${KITTY_LISTEN_ON:-}}"
+"$OH_BIN/oh-manifest" add kitty socket="$socket" pane="$pane" agent="$agent" >/dev/null || exit $?   # first: what is on the manifest can be cleaned up
 register "$pane" "$socket" || exit $?
 upsert_team "$(jq -nc --arg n "$agent" --arg p "$pane" --arg s "$socket" --arg m "$model" --arg e "$effort" --arg mode "$mode" \
   --arg wt "$wt" --arg b "$branch" --arg sess "$session" --arg w "$window" --arg pp "$PANE_PID" --arg ps "$PANE_STARTED" --arg hf "$handoff" --argjson ch "$([ "$chrome" = 1 ] && echo true || echo false)" \
@@ -309,6 +309,5 @@ case "$rc" in
   *) echo "$OH_PREFIX: pane $pane ($agent) never went idle within ${maxwait}s; nothing was sent" >&2; exit 1 ;;
 esac
 if [ -n "$resume_id" ]; then line=$(oh_resume_line "$ROOT" "$agent"); else line=$(oh_pickup_line "$project" "$ROOT" "$agent"); fi
-oh_tmux send-keys -t "$pane" -l "$line"
-oh_tmux send-keys -t "$pane" Enter
+oh_type_line "$pane" "$line"
 echo "$pane"

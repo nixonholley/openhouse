@@ -23,7 +23,7 @@ fi
 pane=$(jq -r --arg a "$agent" '[.agents[]? | select(.name == $a) | .pane][0] // empty' "$STATE/team.json" 2>/dev/null)
 [ -n "$pane" ] || oh_die 2 "no agent named $agent in this project's team"
 export OH_PROJECT="$ROOT"
-oh_tmux display-message -p -t "$pane" '#{pane_id}' >/dev/null 2>&1 || oh_die 2 "the pane of $agent ($pane) is gone"
+oh_pane_exists "" "$pane" >/dev/null 2>&1 || oh_die 2 "the pane of $agent ($pane) is gone"
 project=$(basename "$ROOT")
 note() { printf '%s %s\n' "$(oh_now)" "$*" >> "$STATE/rotate.log"; }
 # Only the pane and process that were recorded are typed into (oh_rotate_pane checks again before every send). A record without

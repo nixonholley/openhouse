@@ -1,6 +1,6 @@
 # openhouse
 
-An OpenCode plugin that runs a software task with a team of OpenCode sessions in tmux: an orchestrator, the agents the task needs, reviews and gates before anything lands, context rotation, unattended overnight runs, and cleanup afterwards. A hub session in your work folder hands each task to its project's orchestrator and carries your words both ways.
+An OpenCode plugin that runs a software task with a team of OpenCode sessions in kitty: an orchestrator, the agents the task needs, reviews and gates before anything lands, context rotation, unattended overnight runs, and cleanup afterwards. A hub tab in your work folder hands each task to its project's orchestrator and carries your words both ways.
 
 Skills are instructions; every mechanical action is a tested bash executable in `bin/`.
 
@@ -18,18 +18,18 @@ openhouse is bash scripts and a few OpenCode plugins. Apart from the push and th
 
 Then everything else it does outside its own files:
 
-- **It starts OpenCode sessions in tmux and types into their panes.** Only into panes it started or recorded as part of a team. It waits until the pane is idle and never types over a dialog. It types the first line of a started or woken session, `/compact` and the pickup line after a context rotation, and the keys for the option you chose in a dialog (a digit, Escape, or arrows and Enter). It answers a dialog only after you chose, and never in delegate mode.
+- **It starts OpenCode sessions in kitty and types into their windows.** Only into windows it started or recorded as part of a team. It waits until the window is idle and never types over a dialog. It types the first line of a started or woken session, `/compact` and the pickup line after a context rotation, and the keys for the option you chose in a dialog (a digit, Escape, or arrows and Enter). It answers a dialog only after you chose, and never in delegate mode.
 - **Git worktrees and cleanup.** A team agent can get its own git worktree and branch in your repository. Cleanup removes only what its manifest recorded: temporary folders, files it moves to `.openhouse/trash`, and the processes and panes it started.
 - **Bypass, only in delegate mode.** While you're away, only while a file that only you can write allows it (7 days at most), the hub starts and wakes team sessions with `opencode --auto`. A permission hook in those sessions refuses pushes, publishing, uploads and changes to OpenCode's own settings and openhouse's plugin and skills, unless you started away with `--no-hook` (for a machine whose own guard does this), which turns that hook off for your away sessions. The owner's Chrome switch (`--chrome`) is not passed to the hub's own start line, and never is without the grant. In the default relay mode, and on remote hosts, openhouse starts nothing in bypass.
 - **No MCP server config for those sessions.** Away sessions start with every MCP server opencode is configured with, and openhouse copies no MCP config and writes no MCP file. While that hook is on, it refuses calls to servers you did not allow.
 - **Pushes only on your word.** `oh-push` pushes one commit by its full hash to a remote you name, fast-forward only, never forced; it reads the remote first (`git ls-remote`, `git fetch`). Agents are not pre-approved to run it, the team's rules say only the orchestrator runs it and only when you say so, and it refuses in delegate mode.
 - **ssh, scp and rsync to your own machines.** For an overnight run on a host you listed in the `remote_hosts` option, `oh-remote-sync` copies four things to it: the git branches you name (as a git bundle), the project files you list, your memory files (every `*.md` in the memory folder), and one secret file you name (into the project's `.openhouse/tmp`, mode 600). The listed files replace what is there. A memory file or the secret file that differs there is never overwritten. Its `start-agent` step starts an opencode session on the host. Every call asks for your permission, and it refuses in delegate mode.
 - **Local files.** It reads opencode's own records (its session list and, under `~/.local/share/opencode/opencode.db`, sessions and messages: session titles, busy times and context tokens). It keeps its state as files in your project's `.openhouse/`, the hub's `.openhouse-hub/` and `~/.openhouse`. Everything else it does is in `bin/`.
-- **The programs it starts.** `tmux` (sessions, panes, and typing into them, as above), `opencode` (the sessions it starts, `opencode --version` and `opencode plugin list` to read which plugins are installed, locally and on a remote host you listed), `git` (worktrees, status, and the push above), `jq` (reading and writing its own JSON files), `ssh`, `scp` and `rsync` (only to the `remote_hosts` you set, as above, and, in away sessions, read-only ssh to the `--remote-allow` hosts), and standard system tools such as `ps`, `df`, `du`, `perl`, `shasum`, `awk` and `sed`. Nothing else is downloaded, installed or run from the network. What leaves the machine: the OpenCode sessions' own traffic to the model providers they are configured with, a push you ask for to the remote you name, the `remote_hosts` copy above, in away sessions what the permission hook lets through (above), and, only when you ask for a second opinion, the diff the Codex CLI sends to OpenAI. Agents it starts are pre-approved for six of its own commands (`oh-slot status` and `release`, `oh-context`, `oh-gate-verify`, `oh-settings resolve`, `oh-disk`) and nothing else. A reviewer runs a second opinion (the Codex CLI, if you have it, or an opencode subagent) only when you ask for one.
+- **The programs it starts.** `kitty` (tabs, windows, and typing into them, as above), `opencode` (the sessions it starts, `opencode --version` and `opencode plugin list` to read which plugins are installed, locally and on a remote host you listed), `git` (worktrees, status, and the push above), `jq` (reading and writing its own JSON files), `ssh`, `scp` and `rsync` (only to the `remote_hosts` you set, as above, and, in away sessions, read-only ssh to the `--remote-allow` hosts), and standard system tools such as `ps`, `df`, `du`, `perl`, `shasum`, `awk` and `sed`. Nothing else is downloaded, installed or run from the network. What leaves the machine: the OpenCode sessions' own traffic to the model providers they are configured with, a push you ask for to the remote you name, the `remote_hosts` copy above, in away sessions what the permission hook lets through (above), and, only when you ask for a second opinion, the diff the Codex CLI sends to OpenAI. Agents it starts are pre-approved for six of its own commands (`oh-slot status` and `release`, `oh-context`, `oh-gate-verify`, `oh-settings resolve`, `oh-disk`) and nothing else. A reviewer runs a second opinion (the Codex CLI, if you have it, or an opencode subagent) only when you ask for one.
 
 ## Requirements
 
-- tmux ≥ 3.2 (`new-session` and `new-window` take `-e`; oh-spawn hands each pane its environment that way)
+- kitty (a recent one; the runtime drives it with `kitty @ launch`, `ls`, `get-text`, `send-text` and `close-window`), with remote control enabled in `kitty.conf` (`allow_remote_control socket-only` plus a `listen_on` line) so openhouse can reach the instance. oh-spawn hands each window its environment that way
 - git ≥ 2.31; ≥ 2.38 for `oh-gate-verify commits` to count a merge's own files exactly (`merge-tree --write-tree`;
   before it a merge is counted by `--cc`, which is near and not exact)
 - bash (the macOS 3.2 is enough), jq, perl and shasum (both ship with macOS)
@@ -58,7 +58,7 @@ opencode plugin add github:nixonholley/openhouse
 
 Then open a session and check: `opencode plugin list` (the plugin's id and version show up).
 
-The plugin package includes its skills (in its `.opencode/skills/`), but opencode discovers them from a `.opencode/skills/` folder in a project or the global skills directory (`~/.config/opencode/skills/`), not from the plugin package. To load `/openhouse:*` in any project, copy the skills there once — from the repository, or from the installed package:
+The plugin package includes its skills (in its `.opencode/skills/`), but opencode discovers them from a `.opencode/skills/` folder in a project or the global skills directory (`~/.config/opencode/skills/`), not from the plugin package. To load `/openhouse:*` in any project, copy the skills there once: from the repository, or from the installed package:
 
 ```
 cp -r <this repository>/.opencode/skills/. ~/.config/opencode/skills/
@@ -74,8 +74,8 @@ A person may hand you this repository's link and say "install this". Do these st
 Where a step says **ask**, ask the person and wait: never decide it for them.
 
 1. **Check what it needs.** Run each and compare with Requirements above:
-   `tmux -V`, `git --version`, `jq --version`, `perl -v`, `shasum --version`, `opencode --version`.
-   If one is missing or too old, tell the person which, and how they would add it (on macOS: `brew install tmux jq`).
+   `kitty --version`, `git --version`, `jq --version`, `perl -v`, `shasum --version`, `opencode --version`.
+   If one is missing or too old, tell the person which, and how they would add it (on macOS: `brew install kitty jq`).
    **Ask** before installing anything yourself.
 2. **Install the plugin** with the command under Install. Check it is there and enabled:
    `opencode plugin list | grep openhouse`. It must print the version in `.opencode/plugins/openhouse/package.json`.
@@ -87,7 +87,7 @@ Where a step says **ask**, ask the person and wait: never decide it for them.
    `cd <folder> && <installPath>/bin/oh-hub init`, with the `installPath` from the install section above
    (the repository for a local checkout; for a global install, the cache folder the find prints) (it refuses inside a repository). Then tell them to run
    `oh-hub start` in that folder, bare, in a session, or `<installPath>/bin/oh-hub start` in a terminal: it opens the hub in a
-   tmux session named `hub`, which opens the hub and offers to group their folders into projects. You cannot start that session for
+   kitty tab named `hub`, which opens the hub and offers to group their folders into projects. You cannot start that session for
    them: it is theirs.
 5. **Tell the person what they got:** `/openhouse:start <task>` runs a team on a task inside a project; `oh-hub start`
    (bare, in a session; `<installPath>/bin/oh-hub start` in a terminal) in the work folder opens the hub. Nothing runs until they ask.

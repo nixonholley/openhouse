@@ -57,7 +57,6 @@ unknown "$(repl '  ⎿  Tip: use /help')" "a trailer with no spinner"
 unknown "$(repl 'Cursor disconnected')" "a notice with no spinner"
 assert_eq "a Tip line under the spinner (hand-built)" "$(secs "$(repl '✳ Effecting… (6s · thinking)' '  ⎿  Tip: use /help for more')")" "6"
 assert_eq "Cursor disconnected under the spinner (hand-built)" "$(secs "$(repl '✳ Effecting… (6s · thinking)' '                      Cursor disconnected')")" "6"
-assert_eq "the focus-events notice under the spinner (hand-built)" "$(secs "$(repl '✳ Effecting… (6s · thinking)' "                tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tracking")")" "6"
 assert_eq "a Tip line and a notice together (hand-built)" "$(secs "$(repl '✳ Effecting… (6s · thinking)' '  ⎿  Tip: x' '          Cursor disconnected')")" "6"
 echo "-- only the line above the prompt box counts"
 # hand-built: a working line quoted in the conversation, far above the box, on an idle screen
