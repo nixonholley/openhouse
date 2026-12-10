@@ -3,7 +3,7 @@
 . "$(dirname "$0")/lib.sh"
 t_setup
 flat() { tr '\n' ' ' < "$1" | sed 's/  */ /g'; }
-rules=$(flat "$HH_REPO_ROOT/rules/RULES.md"); role=$(flat "$HH_REPO_ROOT/roles/implementer.md")
+rules=$(flat "$OH_REPO_ROOT/rules/RULES.md"); role=$(flat "$OH_REPO_ROOT/roles/implementer.md")
 assert_contains "RULES.md has a section for scripts that delete" "$rules" "## Scripts that delete"
 assert_contains "...a script starts with set -euo pipefail" "$rules" 'A script you write starts with `set -euo pipefail`'
 assert_contains "...every rm -r operand built from a variable uses \${VAR:?}" "$rules" 'every `rm -r` operand built from a variable is written `${VAR:?}`'

@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Stand-in for `opencode` in tests (tests/lib.sh puts this directory first on PATH). Prints its argv, one per line,
+# then behaves as OH_FAKE_OPENCODE says: idle (default: a prompt box, then a line reader), dialog (a dialog, then reads),
+# dialoganswer (a dialog until a person answers it, then idle), dialogfile (the capture OH_FAKE_DIALOG names, drawn as
+# it was; every key read one at a time and logged as "KEY: <name>": down or up leaves the dialog, any other key ends it
+# and the idle prompt box comes back), dialogprompt (a dialog inside the prompt box's rules, above an empty prompt line),
+# quotesdialog (dialog words quoted in the conversation above an empty prompt box: idle), clearbusy (idle until /compact,
+# then never idle again), retryclear (idle, but the first /compact is left on the input line), bare (reads with no prompt
+# at all), busy (never still), ticking (a prompt that keeps being redrawn, so never still), nested (starts a second opencode
+# below this one that runs things, then idle), hubself (runs oh-hub self --name $OH_FAKE_HUBNAME or hub, then idle);
+# OH_FAKE_HUBSELF set runs oh-hub self first, in any mode. The variable reaches a pane through tmux -e, never inherited.
+# The prompt box is drawn like a terminal TUI's: a rule, a ❯ line and a footer.
+if [ "${1:-}" = --version ]; then echo "2.4.6 (opencode)"; exit 0; fi
+if [ "${1:-}" = plugin ] && [ "${2:-}" = list ]; then
+  [ -z "${OH_FAKE_PLUGIN_CALLS:-}" ] || printf '%s\n' "$*" >> "$OH_FAKE_PLUGIN_CALLS"
+  if [ -n "${OH_FAKE_PLUGIN_LIST:-}" ]; then cat "$OH_FAKE_PLUGIN_LIST"; exit 0; fi   # a test's own listing
+  here="$(cd "$(dirname "$0")/../.." && pwd -P)"
+  plug="$(ls -1d "$here"/.opencode/plugins/*/package.json 2>/dev/null | head -1 | xargs dirname 2>/dev/null)"
+  [ -n "$plug" ] || { echo "fake opencode: no plugin found under $here/.opencode/plugins/" >&2; exit 64; }
+  pname="$(grep -m1 -oE '"name"[[:space:]]*:[[:space:]]*"[^"]+"' "$plug/package.json" | cut -d'"' -f4)"
+  printf 'ID         VERSION  SOURCE\n'
+  printf '%s  %s    %s\n' "$pname" "${OH_FAKE_PLUGIN_VERSION:-local}" "$plug"
+  exit 0
+fi
+if [ "${1:-}" = session ] && [ "${2:-}" = list ]; then
+  if [ -n "${OH_FAKE_OPENCODE_SESSIONS:-}" ]; then cat "$OH_FAKE_OPENCODE_SESSIONS"; exit 0; fi
+  echo '[]'
+  exit 0
+fi
+for a in "$@"; do printf 'ARGV: %s\n' "$a"; done
+printf 'ENV: PATH0=%s\n' "${PATH%%:*}"
+printf 'ENV: OH_AGENT=%s OH_PROJECT=%s OPENHOUSE_HOME=%s OH_TMUX_SOCKET=%s\n' "${OH_AGENT:-}" "${OH_PROJECT:-}" "${OPENHOUSE_HOME:-}" "${OH_TMUX_SOCKET:-}"
+printf 'UMASK: %s\n' "$(umask)"
+printf 'ENV2: OH_AWAY_BYPASS=%s OH_AWAY_HUB=%s OH_AWAY_MCP_ALLOW=%s\n' "${OH_AWAY_BYPASS:-}" "${OH_AWAY_HUB:-}" "${OH_AWAY_MCP_ALLOW:-}"
+printf 'ENV3: OH_AWAY_CHROME=%s\n' "${OH_AWAY_CHROME:-}"
+[ "${OH_FAKE_OPENCODE:-${OH_FAKE_CLAUDE:-}}" != hubself ] || { OH_FAKE_HUBSELF=1; OH_FAKE_OPENCODE=${OH_FAKE_OPENCODE:-idle}; }
+[ -z "${OH_FAKE_HUBSELF:-}" ] || oh-hub self --name hub >/dev/null 2>&1   # a hub's opencode records itself and its pane, whatever it does next
+RULE='────────────────────────────── fake ──'
+box() {  # box [typed text]: with text the input line holds it (no placeholder)
+  if [ -n "${1:-}" ]; then printf '\n%s\n❯\xc2\xa0%s\n%s\n  footer line\n' "$RULE" "$1" "$RULE"
+  else printf '\n%s\n❯\xc2\xa0\033[2mTry "fix lint errors"\033[0m\n%s\n  footer line\n' "$RULE" "$RULE"; fi
+}
+dialog() { printf '%s\n Do you trust the files in this folder?\n\n ❯ 1. Yes, I trust this folder\n   2. No, exit\n\n Enter to confirm · Esc to cancel\n' "$RULE"; }
+case "${OH_FAKE_OPENCODE:-${OH_FAKE_CLAUDE:-idle}}" in
+  nested) OH_FAKE_OPENCODE=nested bash "$0" >/dev/null 2>&1; box; cat ;;
+  busy) while :; do date; sleep 0.3; done ;;
+  dialog) dialog; cat ;;
+  dialogfile)
+    cat "$OH_FAKE_DIALOG"; gone=0
+    while IFS= read -rsn1 k; do
+      if [ "$k" = $'\033' ]; then
+        IFS= read -rsn2 -t 1 rest
+        case "$rest" in '') name=ESC ;; '[B'|'OB') name=DOWN ;; '[A'|'OA') name=UP ;; *) name="SEQ$rest" ;; esac
+      elif [ -z "$k" ]; then name=ENTER
+      else name="$k"; fi
+      case "$name" in DOWN|UP) [ "$gone" = 1 ] || { printf '\nKEY: %s\n' "$name"; continue; } ;; esac
+      gone=1; printf '\033[2J\033[HKEY: %s\n' "$name"; box
+    done ;;
+  dialoganswer) dialog; IFS= read -r _; printf '\033[2J\033[H'; box; while IFS= read -r line; do printf 'GOT: %s\n' "$line"; box; done ;;  # answered once, then idle
+  dialogprompt) printf '\n%s\n Do you want to proceed?\n 1. Yes   2. No   Esc to cancel\n❯\xc2\xa0\n%s\n  footer line\n' "$RULE" "$RULE"; cat ;;
+  quotesdialog) printf 'earlier the agent was told: Do you want to proceed? Esc to cancel\n'; box; cat ;;
+  bare) cat ;;
+  ticking) while :; do date; box; sleep 0.3; done ;;
+  *)  # idle, retryclear, clearbusy: a line reader that understands /compact
+    n=0; box
+    while IFS= read -r line; do
+      case "$line" in
+        /compact|/clear) n=$((n + 1))
+          if [ "${OH_FAKE_OPENCODE:-${OH_FAKE_CLAUDE:-idle}}" = retryclear ] && [ "$n" -lt 2 ]; then box '/compact'
+          elif [ "${OH_FAKE_OPENCODE:-${OH_FAKE_CLAUDE:-idle}}" = clearbusy ]; then printf '\033[2J\033[HCLEARED\n'; while :; do date; sleep 0.3; done
+          else printf '\033[2J\033[HCLEARED\n'; box; fi ;;
+        *) printf 'GOT: %s\n' "$line"; box ;;
+      esac
+    done ;;
+esac

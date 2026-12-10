@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Stand-in for rsync in tests: strips "testhost:" and runs the real rsync locally. No network.
-[ "${HH_FAKE_SSH:-up}" = down ] && exit 255
+[ "${OH_FAKE_SSH:-up}" = down ] && exit 255
 out=(); for a in "$@"; do case "$a" in testhost:*) out+=("${a#testhost:}") ;; *) out+=("$a") ;; esac; done
-[ -z "${HH_FAKE_LOG:-}" ] || printf 'rsync: %s\n' "${out[*]}" >> "$HH_FAKE_LOG"
+[ -z "${OH_FAKE_LOG:-}" ] || printf 'rsync: %s\n' "${out[*]}" >> "$OH_FAKE_LOG"
 exec /usr/bin/rsync "${out[@]}"

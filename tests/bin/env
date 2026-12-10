@@ -1,0 +1,4 @@
+#!/bin/sh
+# Stand-in for env in tests: the user's own `env` (on PATH) can be broken, and every test expects env to run
+# the command. Always delegates to the real one. Fake tools live beside this file and never depend on PATH.
+exec /usr/bin/env "$@"

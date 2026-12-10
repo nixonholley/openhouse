@@ -1,6 +1,9 @@
-.hivehouse/
+.openhouse/
 .DS_Store
 evals/results/
 .claude-plugin/types/
 docs/plans/
 docs/specs/
+
+# local plugin toolchain
+.opencode/plugins/openhouse/node_modules/

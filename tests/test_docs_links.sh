@@ -3,7 +3,7 @@
 # em or en dash is left. Anchors are made as GitHub makes them: lowercase, punctuation dropped, spaces to hyphens.
 . "$(dirname "$0")/lib.sh"
 t_setup
-R="$HH_REPO_ROOT"
+R="$OH_REPO_ROOT"
 slugs() {  # slugs <file>: the anchor of each heading outside a code fence
   awk '/^```/{f=!f; next} !f && /^#+ /' "$1" | sed -E 's/^#+ +//' | tr 'A-Z' 'a-z' | sed -E 's/[^a-z0-9 _-]//g; s/ /-/g'
 }

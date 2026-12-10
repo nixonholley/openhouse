@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# The orchestrator's last act: rotate its own pane. Returns at once; the rotation runs detached, with all three streams
+# redirected so it survives the end of the tool call that started it.
+# oh-self-rotate <agent> [oh-rotate options]
+set -u
+. "$(dirname "$0")/oh-lib.sh"
+if [ "${1:-}" != "--detached" ]; then
+  [ -n "${1:-}" ] || oh_die 64 "usage: oh-self-rotate <agent> [--still s] [--max s] [--settle s]"
+  ROOT=$(oh_project_root) || exit $?
+  OH_PROJECT="$ROOT" oh_ensure_state || exit $?   # excludes $OH_STATE_DIR and refuses (exit 3) a tracked one, before any write or fork
+  LOG="$ROOT/$OH_STATE_DIR/rotate.out"
+  OH_PROJECT="$ROOT" nohup "$0" --detached "$@" </dev/null >>"$LOG" 2>&1 &
+  exit 0
+fi
+shift
+exec "$(dirname "$0")/oh-rotate" "$@"

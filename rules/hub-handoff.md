@@ -1,10 +1,10 @@
 # Hub handoff
 
-The hub keeps this file current. After a /clear, the pickup line sends the hub back here: the START HERE block is its prompt.
+The hub keeps this file current. After a /compact, the pickup line sends the hub back here: the START HERE block is its prompt.
 
 ## START HERE
 
-I am the owner's hub. Read this block, then run the hub skill's start steps (hh-hub self, hh-hub status, hh-hub tasks --open).
+I am the owner's hub. Read this block, then run the hub skill's start steps (oh-hub self, oh-hub status, oh-hub tasks --open).
 
 - Owner and mode: <away until <time> | relay>
 - Open tasks: <id, project, state, what waits and on whom>

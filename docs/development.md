@@ -3,14 +3,14 @@
 ## Tests
 
 `bash tests/run.sh` runs every `tests/test_*.sh`, or the files it is given. `test_cleanup.sh` stops real processes, so
-it is skipped, named or not, unless `HH_CLEANUP_TEST=1` is set: the owner runs it, watching. `test_hub_screen.sh` runs
-the hub screen's own tests (`tests/*.test.ts`) through `claude plugin test`, with no model call, and says SKIP where
-that is not available.
+it is skipped, named or not, unless `OH_CLEANUP_TEST=1` is set: the owner runs it, watching.
 
 Before asking for review, run `tests/test_names.sh` together with the tests of the area you changed. It reads every file in
-`bin/`, `hooks/` and `tests/` for a folder, path or command name spelled outside its constants, so a change that passes its
+`bin/`, `.opencode/plugins/`, `.opencode/skills/` and `tests/` for a folder, path or command name spelled outside its constants, so a change that passes its
 own test file can still fail it.
+
+The server plugin compiles clean with `npx tsc --noEmit` in `.opencode/plugins/openhouse`.
 
 ## Evals
 
-Running the evals costs model usage.
+There are no evals in this release. What the plugin does is pinned by the test files only.

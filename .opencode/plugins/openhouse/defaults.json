@@ -1,0 +1,22 @@
+{
+  "commit_style": "conventional",
+  "allow_attribution": false,
+  "model_orchestrator": "opus",
+  "model_builder": "sonnet",
+  "model_reviewer": "opus",
+  "effort_builder": "medium",
+  "effort_reviewer": "high",
+  "window_orchestrator": 1000000,
+  "window_builder": 1000000,
+  "window_reviewer": 1000000,
+  "permission_mode_local": "auto",
+  "remote_hosts": "",
+  "dedicated_hosts": "",
+  "rotate_at_percent": 50,
+  "overnight_ceiling_usd": 50,
+  "heartbeat_minutes": 30,
+  "hub_auto_start": true,
+  "hub_max_starts_per_day": 10,
+  "away_mcp_allow": "",
+  "min_free_gb": 20
+}

@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
-# hh-hub rename <old> <new>: the project's entry and its ledger lines move to the new name, every task id stays as it was, the
+# oh-hub rename <old> <new>: the project's entry and its ledger lines move to the new name, every task id stays as it was, the
 # records keyed by the name follow, and the next new task continues the count under the new name. Scratch hub only.
 . "$(dirname "$0")/lib.sh"
-. "$HH_REPO_ROOT/bin/hh-lib.sh"
+. "$OH_REPO_ROOT/bin/oh-lib.sh"
 t_setup
-env -u HIVEHOUSE_HOME tmux -S "$HH_TMUX_SOCKET" new-session -d -s keep 'sleep 600'
+env -u OPENHOUSE_HOME tmux -S "$OH_TMUX_SOCKET" new-session -d -s keep 'sleep 600'
 H="$T_TMP/work"; mkdir -p "$H"; H=$(cd "$H" && pwd -P); P="$H/$T_HUB"
 mk() { local d="$H/$1"; mkdir -p "$d"; git -C "$d" init -q -b main; git -C "$d" config user.email t@t; git -C "$d" config user.name t
        echo x > "$d/README"; git -C "$d" add README; git -C "$d" commit -qm init; }
-hub() { (cd "$H" && hh-hub "$@"); }
+hub() { (cd "$H" && oh-hub "$@"); }
 ME=$(id -u); NOW=$(date +%s)
 DD="$T_TMP/dg/area"; DF="$DD/delegate"
 mkdir -p "$DD"; chmod 755 "$DD" "$T_TMP/dg"
 printf "$T_DELEGATE_LINE1"'\nhub=%s\nuntil=%s\nmcp=%s\n' "$H" "$((NOW + 3600))" "" > "$DF"; chmod 644 "$DF"
 hub init >/dev/null
 for n in alpha beta; do mk "$n"; hub add "$n" --home "$n" >/dev/null; done
-bash -c 'cd "$1" && hh-hub self --name hub' _ "$H" >/dev/null 2>&1 || true
+bash -c 'cd "$1" && oh-hub self --name hub' _ "$H" >/dev/null 2>&1 || true
 for i in 1 2 3; do hub task alpha --text "alpha work $i" >/dev/null; done
 hub task beta --text "beta work" >/dev/null
 hub log alpha-2 question --note "which one?" >/dev/null; hub log alpha-3 done >/dev/null
@@ -23,13 +23,27 @@ mkdir -p "$P/panes"; echo '{"mcpServers":{}}' > "$P/panes/alpha-mcp.json"; echo 
 printf '{"epoch":%s,"action":"wake","item":"alpha"}\n{"epoch":%s,"action":"blocked-restart","item":"alpha/dev"}\n{"epoch":%s,"action":"wake","item":"beta"}\n' "$NOW" "$NOW" "$NOW" > "$P/recovery.jsonl"
 printf '{"alpha":{"dev":"running"},"beta":{"dev":"stopped"}}\n' > "$P/recovery-state.json"
 printf '{"alpha/dev":{"pid":"1"},"beta/dev":{"pid":"2"}}\n' > "$P/hung-state.json"
-live() {  # live <name> <cwd>: a running process named claude, with Claude Code's record of it; prints its pid
-  ( exec -a claude sleep 120 ) >/dev/null 2>&1 & local p=$!; disown "$p"; t_track "$p"; sleep 0.2
-  mkdir -p "$CLAUDE_CONFIG_DIR/sessions"
-  jq -nc --argjson p "$p" --arg n "$1" --arg c "$2" '{pid:$p, name:$n, cwd:$c, tmux:"work:@3.%77", kind:"interactive"}' > "$CLAUDE_CONFIG_DIR/sessions/$p.json"
-  echo "$p"
+drop_session() {  # drop_session <sid>: remove a fake session record, as opencode drops it on exit
+  python3 - "$OPENCODE_STATE_DIR/opencode.db" "$1" "$T_TMP/sessions.json" <<'PY'
+import json, sqlite3, sys
+db, sid, sess = sys.argv[1], sys.argv[2], sys.argv[3]
+try:
+    conn = sqlite3.connect(db)
+    conn.execute("delete from session_message where session_id=?", (sid,))
+    conn.execute("delete from session_v2 where id=?", (sid,))
+    conn.commit(); conn.close()
+except Exception:
+    pass
+try:
+    with open(sess) as f: rows = json.load(f)
+    rows = [r for r in rows if r.get("id") != sid]
+    with open(sess, "w") as f: json.dump(rows, f)
+except Exception:
+    pass
+PY
 }
-kp=$(hh_tmux list-panes -t keep -F '#{pane_id}' | head -1); ki=$(hh_pane_identity "$HH_TMUX_SOCKET" "$kp")
+
+kp=$(oh_tmux list-panes -t keep -F '#{pane_id}' | head -1); ki=$(oh_pane_identity "$OH_TMUX_SOCKET" "$kp")
 pj() { jq -c '.projects' "$P/projects.json"; }
 snap() { cp "$P/projects.json" "$T_TMP/pj.saved"; cp "$P/tasks.jsonl" "$T_TMP/tj.saved"; }
 unchanged() { cmp -s "$P/projects.json" "$T_TMP/pj.saved" && cmp -s "$P/tasks.jsonl" "$T_TMP/tj.saved" && ok "$1: projects.json and tasks.jsonl untouched" || bad "$1: a record changed after a refusal"; }
@@ -57,42 +71,49 @@ cp "$P/tasks.jsonl" "$T_TMP/tj.real"; jq -nc '{id:"gamma-1", project:"gamma", ev
 hub rename alpha gamma >/dev/null 2>&1; assert_status "a ledger line of a project once named the new name is refused" $? 4; unchanged "leftover ledger line"
 cp "$T_TMP/tj.real" "$P/tasks.jsonl"; snap
 DB=$(t_delegate_bin "$DF")
-if (cd "$H" && "$DB/hh-hub" status >/dev/null 2>&1) && [ -n "$(cd "$H" && "$DB/hh-hub" status --json | jq -r '.hub.away // empty')" ]; then
-  (cd "$H" && "$DB/hh-hub" rename alpha gamma >/dev/null 2>&1); assert_status "while the owner is away it is refused" $? 4; unchanged "away"
+if (cd "$H" && "$DB/oh-hub" status >/dev/null 2>&1) && [ -n "$(cd "$H" && "$DB/oh-hub" status --json | jq -r '.hub.away // empty')" ]; then
+  (cd "$H" && "$DB/oh-hub" rename alpha gamma >/dev/null 2>&1); assert_status "while the owner is away it is refused" $? 4; unchanged "away"
 else echo "  SKIP the delegate fixture is not eligible here: the away refusal is not run"; fi
-dp=$(hh_open_window alpha orchestrator "$H/alpha" "exec sleep 600" -e "HIVEHOUSE_HOME=$HIVEHOUSE_HOME" -e "HH_TMUX_SOCKET=$HH_TMUX_SOCKET"); sleep 1
-di=$(hh_pane_identity "$HH_TMUX_SOCKET" "$dp"); mkdir -p "$P/panes"
-jq -nc --arg p "$dp" --arg s "$HH_TMUX_SOCKET" --arg i "${di%%$'\t'*}" --arg t "${di#*$'\t'}" '{pane:$p, socket:$s, pane_pid:$i, pane_started:$t, kind:"wake", line:"x", typed:true, sender_pid:"1", sender_started:"x", at:"2026-10-06T00:00:00Z"}' > "$P/panes/alpha.json"
+dp=$(oh_open_window alpha orchestrator "$H/alpha" "exec sleep 600" -e "OPENHOUSE_HOME=$OPENHOUSE_HOME" -e "OH_TMUX_SOCKET=$OH_TMUX_SOCKET"); sleep 1
+di=$(oh_pane_identity "$OH_TMUX_SOCKET" "$dp"); mkdir -p "$P/panes"
+jq -nc --arg p "$dp" --arg s "$OH_TMUX_SOCKET" --arg i "${di%%$'\t'*}" --arg t "${di#*$'\t'}" '{pane:$p, socket:$s, pane_pid:$i, pane_started:$t, kind:"wake", line:"x", typed:true, sender_pid:"1", sender_started:"x", at:"2026-10-06T00:00:00Z"}' > "$P/panes/alpha.json"
 hub rename alpha gamma >/dev/null 2>&1; assert_status "a pane this hub started for it, still running, is refused" $? 4; unchanged "running pane"
 rm -f "$P/panes/alpha.json"
-mkdir -p "$P/runs"; jq -nc --arg p "$dp" --arg s "$HH_TMUX_SOCKET" --arg i "${di%%$'\t'*}" --arg t "${di#*$'\t'}" '{pane:$p, socket:$s, pane_pid:$i, pane_started:$t, kind:"overnight", line:"x", typed:false, sender_pid:"1", sender_started:"x", at:"2026-10-06T00:00:00Z"}' > "$P/runs/alpha.json"
+mkdir -p "$P/runs"; jq -nc --arg p "$dp" --arg s "$OH_TMUX_SOCKET" --arg i "${di%%$'\t'*}" --arg t "${di#*$'\t'}" '{pane:$p, socket:$s, pane_pid:$i, pane_started:$t, kind:"overnight", line:"x", typed:false, sender_pid:"1", sender_started:"x", at:"2026-10-06T00:00:00Z"}' > "$P/runs/alpha.json"
 hub rename alpha gamma >/dev/null 2>&1; assert_status "a line still being typed into its orchestrator's pane is refused" $? 4; unchanged "running run"
-hh_tmux kill-pane -t "$dp"
+oh_tmux kill-pane -t "$dp"
 # the hub's wake record outlives the start: the pane is the live orchestrator, registered, and that is a running session, not one coming up
-CP=$(live alpha-orchestrator "$H/alpha"); mkdir -p "$H/alpha/$T_STATE/team/orchestrator"
-jq -nc --arg k "$HH_TMUX_SOCKET" --arg kp "$kp" --arg p "${ki%%$'\t'*}" --arg s "${ki#*$'\t'}" --arg c "$CP" --arg cs "$(hh_lstart "$CP")" \
-  '{agents:[{name:"orchestrator", pane:$kp, socket:$k, pane_pid:$p, pane_started:$s, claude_pid:$c, claude_started:$cs, name_full:"alpha-orchestrator"}]}' > "$H/alpha/$T_STATE/team.json"
-jq -nc --arg p "$kp" --arg s "$HH_TMUX_SOCKET" --arg i "${ki%%$'\t'*}" --arg t "${ki#*$'\t'}" '{pane:$p, socket:$s, pane_pid:$i, pane_started:$t, kind:"wake", line:"x", typed:true, sender_pid:"1", sender_started:"x", at:"2026-10-06T00:00:00Z"}' > "$P/panes/alpha.json"
+( exec -a opencode sleep 120 ) >/dev/null 2>&1 & CPID=$!; disown "$CPID"; t_track "$CPID"; sleep 0.2
+CPSID="sess-$RANDOM-$RANDOM"
+t_seed_session "$CPSID" "$H/alpha" "alpha-orchestrator" 0 1 >/dev/null   # busy: an ended conversation leaves a record, not a running orchestrator
+mkdir -p "$H/alpha/$T_STATE/team/orchestrator"
+jq -nc --arg k "$OH_TMUX_SOCKET" --arg kp "$kp" --arg p "${ki%%$'\t'*}" --arg s "${ki#*$'\t'}" --arg c "$CPID" --arg cs "$(oh_lstart "$CPID")" \
+  '{agents:[{name:"orchestrator", pane:$kp, socket:$k, pane_pid:$p, pane_started:$s, opencode_pid:$c, opencode_started:$cs, name_full:"alpha-orchestrator"}]}' > "$H/alpha/$T_STATE/team.json"
+jq -nc --arg p "$kp" --arg s "$OH_TMUX_SOCKET" --arg i "${ki%%$'\t'*}" --arg t "${ki#*$'\t'}" '{pane:$p, socket:$s, pane_pid:$i, pane_started:$t, kind:"wake", line:"x", typed:true, sender_pid:"1", sender_started:"x", at:"2026-10-06T00:00:00Z"}' > "$P/panes/alpha.json"
 assert_eq "(the fixture) status reports the orchestrator running" "$(hub status alpha --json | jq -r '.projects[0].orchestrator.state')" "running"
 err=$(hub rename alpha gamma 2>&1 >/dev/null); assert_status "a running orchestrator refuses the rename" $? 4
 assert_contains "...saying it runs, not that it is coming up" "$err" "orchestrator is running in pane $kp"
 unchanged "running orchestrator"
-kill "$CP"; sleep 0.3
-jq -nc --arg k "$HH_TMUX_SOCKET" --arg kp "$kp" --arg p "${ki%%$'\t'*}" --arg s "${ki#*$'\t'}" '{agents:[{name:"impl", pane:$kp, socket:$k, pane_pid:$p, pane_started:$s}]}' > "$H/alpha/$T_STATE/team.json"
+kill "$CPID" 2>/dev/null
+drop_session "$CPSID"; sleep 0.3
+jq -nc --arg k "$OH_TMUX_SOCKET" --arg kp "$kp" --arg p "${ki%%$'\t'*}" --arg s "${ki#*$'\t'}" '{agents:[{name:"impl", pane:$kp, socket:$k, pane_pid:$p, pane_started:$s}]}' > "$H/alpha/$T_STATE/team.json"
 rm -f "$P/panes/alpha.json"
 err=$(hub rename alpha gamma 2>&1 >/dev/null); assert_status "a running team agent refuses it too" $? 4
 assert_contains "...naming the agent" "$err" "agent impl is running"
 unchanged "running agent"
 rm -f "$H/alpha/$T_STATE/team.json"
-# an orchestrator started outside hivehouse has no team.json entry: only its Claude Code session record shows it
-UP=$(live alpha-orchestrator "$H/alpha")
+# an orchestrator started outside openhouse has no team.json entry: only its Claude Code session record shows it
+( exec -a opencode sleep 120 ) >/dev/null 2>&1 & UPID=$!; disown "$UPID"; t_track "$UPID"; sleep 0.2
+USID="sess-$RANDOM-$RANDOM"
+t_seed_session "$USID" "$H/alpha" "alpha-orchestrator" 0 1 >/dev/null
 assert_eq "(the fixture) status reports it unregistered" "$(hub status alpha --json | jq -r '.projects[0].orchestrator.state')" "unregistered"
-err=$(hub rename alpha gamma 2>&1 >/dev/null); assert_status "a live session outside hivehouse refuses the rename" $? 4
-assert_contains "...saying so" "$err" "outside hivehouse"
+err=$(hub rename alpha gamma 2>&1 >/dev/null); assert_status "a live session outside openhouse refuses the rename" $? 4
+assert_contains "...saying so" "$err" "outside openhouse"
 unchanged "unregistered orchestrator"
-kill "$UP"; rm -f "$CLAUDE_CONFIG_DIR/sessions/$UP.json"; sleep 0.3
+kill "$UPID" 2>/dev/null
+drop_session "$USID"; sleep 0.3
 sleep 30 & lp=$!; t_track $lp
-mkdir "$P/lock"; hh_holder_json "$lp" > "$P/lock/holder.json"
+mkdir "$P/lock"; oh_holder_json "$lp" > "$P/lock/holder.json"
 hub rename alpha gamma >/dev/null 2>&1; assert_status "rename waits for the hub's lock and gives up" $? 4; unchanged "locked"
 rm -rf "$P/lock"; kill $lp; wait $lp 2>/dev/null
 

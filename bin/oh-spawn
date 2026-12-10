@@ -1,0 +1,314 @@
+#!/bin/bash -p
+# Start an agent in tmux with its role, rules and (optionally) its own worktree; or, with --self, register the calling
+# pane as the orchestrator. Takes no command to run: it always starts `opencode`. Never answers a dialog.
+# Exit: 2 no project or no tmux pane, 3 .openhouse tracked, 4 refused value, 5 a dialog needs a person, 1 never idle,
+# 64 usage.
+set -u
+# Privileged mode: no BASH_ENV, no functions from the environment, and a fixed bash (oh_check_mode below grants bypass). Siblings are
+# found through this folder, never PATH.
+OH_BIN=${0%/*}; [ "$OH_BIN" != "$0" ] || OH_BIN=.
+. "$OH_BIN/oh-lib.sh"
+USAGE="usage: oh-spawn --agent <n> --role <file> --rules <file> --model <m> --effort <e> --mode <m> [--chrome] [--worktree <abs> --branch <b> --base <b>] [--session <s>] [--window <tokens>] [--still <s>] [--max-wait <s>]
+       oh-spawn --self --agent <n> [--name <orchestrator session name>] [--hub <hub session name> | --no-hub] [--window <tokens>] [--handoff <abs path>]
+       oh-spawn --respawn <n> [--mode <a stricter mode>] [--resume] [--still <s>] [--max-wait <s>]
+       oh-spawn --close <n>"
+# The only commands an agent may run without asking: nothing here runs an arbitrary command, writes a chosen path
+# or edits the manifest (a pre-approved `oh-manifest add` would let cleanup remove a path, pane or pid nobody named).
+# There is no allowed-tools flag for a pane session in opencode; the role file and the away guard stand for it.
+
+agent=""; role=""; rules=""; model=""; effort=""; mode=""; wt=""; branch=""; base=""; session=""; window=""
+handoff=""; close=""; still=5; maxwait=90; self=0; others=0; oname=""; respawn=""; settings=0; wgiven=0; hub=""; nohub=0; resume=0; modeset=0; chrome=0; chromeasked=0
+while [ $# -gt 0 ]; do
+  [ $# -ge 2 ] || [ "$1" = --self ] || [ "$1" = --no-hub ] || [ "$1" = --resume ] || [ "$1" = --chrome ] || oh_die 64 "$USAGE"
+  case "$1" in
+    --self) self=1; shift; continue ;;
+    --no-hub) nohub=1; shift; continue ;;
+    --resume) resume=1; shift; continue ;;
+    --chrome) chrome=1; chromeasked=1; others=1; shift; continue ;;
+    --agent) agent="$2" ;; --window) window="$2"; wgiven=1 ;; --name) oname="$2" ;; --respawn) respawn="$2" ;; --close) close="$2" ;; --hub) hub="$2" ;; --handoff) handoff="$2" ;;
+    --role) role="$2"; others=1; settings=1 ;; --rules) rules="$2"; others=1; settings=1 ;; --model) model="$2"; others=1; settings=1 ;;
+    --effort) effort="$2"; others=1; settings=1 ;; --mode) mode="$2"; modeset=1; others=1 ;; --worktree) wt="$2"; others=1; settings=1 ;;
+    --branch) branch="$2"; others=1; settings=1 ;; --base) base="$2"; others=1; settings=1 ;; --session) session="$2"; others=1; settings=1 ;;
+    --still) still="$2"; others=1 ;; --max-wait) maxwait="$2"; others=1 ;;
+    *) oh_die 64 "$USAGE" ;;
+  esac
+  shift 2
+done
+[ "$resume" = 0 ] || [ -n "$respawn" ] || oh_die 64 "--resume is for --respawn only"
+# --close: an agent the orchestrator has ended leaves the team, so nothing lists it as "not running" again. Its record in team.json, its pane
+# registry file and its pane's manifest entry go; its worktree, branch, handoff and role stay (the owner's work, and oh-cleanup's to remove).
+# Only an agent proven stopped: a live pane is to be ended first, a record with no identity proves nothing, and the orchestrator is never closed.
+if [ -n "$close" ]; then
+  [ "$self" = 0 ] && [ "$settings" = 0 ] && [ "$others" = 0 ] && [ -z "$agent$oname$hub$respawn$handoff" ] && [ "$nohub" = 0 ] && [ "$wgiven" = 0 ] && [ "$resume" = 0 ] \
+    || oh_die 64 "--close takes only the agent's name"
+  oh_is_agent_name "$close" || oh_die 4 "bad agent name: $close"
+  ROOT=$(oh_project_root) || exit $?
+  oh_ensure_state || exit $?
+  export OH_PROJECT="$ROOT"
+  entry=$(jq -c --arg a "$close" '[.agents[]? | select(.name == $a)][0] // empty' "$ROOT/$OH_STATE_DIR/team.json" 2>/dev/null)
+  [ -n "$entry" ] || oh_die 2 "no agent named $close in this project's team"
+  [ "$(printf '%s' "$entry" | jq -r '.opencode_pid // empty')" = "" ] || oh_die 4 "$close is the orchestrator: it is never closed"
+  oh_team_agent_is "$ROOT" "$close"; case $? in
+    0) oh_die 4 "$close is running (pane $(printf '%s' "$entry" | jq -r .pane)): end it first (its pane must be gone), then close it" ;;
+    2) oh_die 4 "cannot tell whether $close is running (its process is alive but no tmux answers for its pane); not closed" ;;
+    3) oh_die 4 "$close was recorded with no identity, so nothing proves it stopped; not closed" ;;
+  esac
+  csock=$(printf '%s' "$entry" | jq -r '.socket // empty'); cpane=$(printf '%s' "$entry" | jq -r '.pane // empty')
+  oh_team_edit "$ROOT" '.agents = [.agents[]? | select(.name != $a)]' --arg a "$close" || oh_die 1 "could not rewrite team.json"
+  for f in "$(oh_registry_dir)"/*.json; do   # this project's registry file of this agent, whatever pane it names
+    [ -f "$f" ] && [ "$(oh_json_get "$f" .project)" = "$ROOT" ] && [ "$(oh_json_get "$f" .agent)" = "$close" ] && rm -f "$f"
+  done
+  "$OH_BIN/oh-manifest" list --kind tmux | jq -r --arg a "$close" --arg s "$csock" --arg p "$cpane" 'select(.agent == $a and .pane == $p and (.socket == $s or $s == "")) | .id' \
+    | while IFS= read -r id; do "$OH_BIN/oh-manifest" drop "$id" >/dev/null; done
+  echo "$OH_PREFIX: closed $close (its worktree, branch and handoff are kept)"
+  exit 0
+fi
+# --respawn: an agent that stopped (a restart took its pane) is started again from its own record, exactly as spawned:
+# model, effort, mode, worktree, branch and window from team.json, the worktree's base from the manifest, role and rules
+# from the copies in its team dir. Its handoff is kept, so the pickup line sends it back to its START HERE block. Only an
+# agent proven stopped is respawned; the --self orchestrator registers again with --self instead.
+if [ -n "$respawn" ]; then
+  [ "$self" = 0 ] && [ "$settings" = 0 ] && [ -z "$agent" ] && [ -z "$oname" ] && [ -z "$hub" ] && [ "$nohub" = 0 ] && [ "$wgiven" = 0 ] && [ -z "$handoff" ] \
+    || oh_die 64 "--respawn takes only --still, --max-wait, --resume and a stricter --mode: everything else comes from the agent's record"
+  [ "$chromeasked" = 0 ] || oh_die 64 "--respawn takes no --chrome: Chrome comes back only when this session holds the grant itself"
+  oh_is_agent_name "$respawn" || oh_die 4 "bad agent name: $respawn"
+  ROOT=$(oh_project_root) || exit $?
+  oh_ensure_state || exit $?
+  export OH_PROJECT="$ROOT"
+  rec() { jq -r --arg a "$respawn" --arg k "$1" '[.agents[]? | select(.name == $a)][0] // empty | .[$k] // empty | tostring' "$ROOT/$OH_STATE_DIR/team.json" 2>/dev/null; }
+  [ -n "$(rec name)" ] || oh_die 2 "no agent named $respawn in this project's team"
+  [ -z "$(rec opencode_pid)" ] || oh_die 4 "$respawn is the orchestrator: it registers again in its own session with oh-spawn --self --agent $respawn"
+  oh_team_agent_is "$ROOT" "$respawn"; case $? in
+    0) oh_die 4 "$respawn is running as recorded; nothing to respawn" ;;
+    2) oh_die 4 "cannot tell whether $respawn is running (its process is alive but no tmux answers for its pane); not respawned" ;;
+    3) oh_die 4 "$respawn was recorded with no identity, so nothing proves it stopped; not respawned" ;;
+  esac
+  # every tmux call of this respawn goes to the server the agent was recorded on (team.json .socket), not the caller's own: the agents of a
+  # project may live on a second tmux server. A record that is no absolute path to an existing socket (its server is gone) leaves the caller's.
+  rsock=$(rec socket)
+  case "$rsock" in
+    /*) if [ -S "$rsock" ]; then export OH_TMUX_SOCKET="$rsock"
+        else echo "$OH_PREFIX: $respawn's recorded tmux socket $rsock is not there; respawning on the caller's tmux server" >&2; fi ;;
+    '') ;;
+    *) echo "$OH_PREFIX: $respawn's recorded tmux socket is not an absolute path; respawning on the caller's tmux server" >&2 ;;
+  esac
+  # --mode may only tighten what was recorded (a restart out of bypass, say): a looser or equal mode, or one openhouse does not know, is refused
+  recmode=$(rec mode)
+  if [ "$modeset" = 1 ]; then
+    new=$(oh_mode_rank "$mode") && old=$(oh_mode_rank "$recmode") && [ "$new" -lt "$old" ] \
+      || oh_die 4 "--mode must be a stricter mode than the recorded $recmode (plan, dontAsk, default, acceptEdits, auto, in that order): $mode"
+  else mode=$recmode; fi
+  chrome=0; [ "$(rec chrome)" != true ] || chrome=1   # the record is a request, not a grant: it is checked below as a new one is
+  handoff=$(rec handoff); agent="$respawn"; model=$(rec model); effort=$(rec effort); wt=$(rec worktree); branch=$(rec branch)
+  [ -z "$(rec window)" ] || window=$(rec window)
+  role="$ROOT/$OH_STATE_DIR/team/$agent/role.md"; rules="$ROOT/$OH_STATE_DIR/team/$agent/RULES.md"
+  [ -z "$wt" ] || base=$("$OH_BIN/oh-manifest" list --kind worktree | jq -r --arg p "$wt" 'select(.path == $p) | .base // empty' | head -1)
+fi
+[ -n "$agent" ] || oh_die 64 "$USAGE"
+oh_is_agent_name "$agent" || oh_die 4 "bad agent name: $agent"
+[ -z "$window" ] || { oh_is_number "$window" && [ "$window" -gt 0 ]; } || oh_die 4 "--window must be a positive number: $window"
+oh_is_number "$still" && oh_is_number "$maxwait" || oh_die 4 "--still and --max-wait must be numbers"
+
+if [ "$self" = 1 ]; then
+  [ "$others" = 0 ] || oh_die 64 "--self takes only --agent, --name, --hub, --window and --handoff"
+  [ -z "$oname" ] || oh_is_session_name "$oname" || oh_die 4 "--name must be one line of letters, digits, space, - _ . ( ), at most 64: $oname"
+  # the owner's hub, when the owner talks to this orchestrator through it: every pickup line names it (oh_pickup_line)
+  [ -z "$hub" ] || oh_is_session_name "$hub" || oh_die 4 "--hub must be one line of letters, digits, space, - _ . ( ), at most 64: $hub"
+  [ -z "$hub" ] || [ "$nohub" = 0 ] || oh_die 64 "--hub and --no-hub together"
+  [ -n "${TMUX_PANE:-}" ] || oh_die 2 "--self must run inside the tmux pane to register"
+  ROOT=$(oh_project_root) || exit $?
+  oh_ensure_state || exit $?
+  export OH_PROJECT="$ROOT"
+  pane="$TMUX_PANE"
+  "$OH_BIN/oh-manifest" list --kind tmux | jq -e --arg a "$agent" 'select(.agent == $a)' >/dev/null \
+    && oh_die 4 "$agent belongs to a pane openhouse spawned; --self would re-point it at this one"
+  socket=$(oh_tmux display-message -p -t "$pane" '#{socket_path}') || exit $?
+  mode="" ; model=""; effort=""; session=""; branch=""; wt=""
+else
+  [ -z "$oname" ] || oh_die 64 "--name is for --self only"
+  [ -z "$hub" ] && [ "$nohub" = 0 ] || oh_die 64 "--hub and --no-hub are for --self only"
+  for v in role rules model effort mode; do [ -n "${!v}" ] || oh_die 64 "$USAGE"; done
+  [ -f "$role" ] && [ -f "$rules" ] || oh_die 4 "--role and --rules must be files"
+  oh_is_model_name "$model" || oh_die 4 "bad model (a value starting with - would be read as an option): $model"
+  case "$effort" in low|medium|high|xhigh|max) ;; *) oh_die 4 "bad effort: $effort (one of low, medium, high, xhigh, max)" ;; esac
+  if [ -n "$wt" ]; then
+    [ -n "$branch" ] && [ -n "$base" ] || oh_die 64 "--worktree needs --branch and --base"
+    case "$wt" in /*) ;; *) oh_die 4 "--worktree must be an absolute path" ;; esac
+    for b in "$branch" "$base"; do oh_is_branch_name "$b" || oh_die 4 "bad branch name: $b"; done
+  fi
+  ROOT=$(oh_project_root) || exit $?
+  oh_check_mode "$mode" oh-spawn "$ROOT"   # bypassPermissions only while the owner is away, for a marked caller (needs the project's root)
+  oh_ensure_state || exit $?
+  export OH_PROJECT="$ROOT"
+fi
+STATE="$ROOT/$OH_STATE_DIR"; project=$(basename "$ROOT")
+# --handoff: where the project keeps this agent's handoff, typed into its pickup line (see oh_handoff_resolve). A respawn's recorded
+# one that no longer holds (its folder is gone) falls back to the default, said once; one given now is refused.
+if [ -n "$handoff" ]; then
+  if oh_handoff_resolve "$ROOT" "$handoff" >/dev/null; then handoff=$OH_HANDOFF_OUT
+  elif [ -n "$respawn" ]; then echo "$OH_PREFIX: $respawn's recorded handoff path no longer holds ($OH_HANDOFF_WHY); the default $OH_STATE_DIR/handoffs/$respawn.md is used" >&2; handoff=""
+  else oh_die 4 "--handoff: $OH_HANDOFF_WHY"; fi
+fi
+
+identify() {  # identify <pane> <socket>: the pane's identity, and for --self the opencode process that is registering it
+  local ident
+  ident=$(oh_pane_identity "$2" "$1") || { echo "oh-spawn: cannot read pane $1 on $2, so it is not registered" >&2; return 1; }   # a file without identity is never written
+  PANE_PID=${ident%%$'\t'*}; PANE_STARTED=${ident#*$'\t'}; OPENCODE_PID=""; OPENCODE_STARTED=""
+  # --self: the pane's process is the owner's shell, which outlives this opencode, so the opencode process is recorded too. A spawned
+  # agent's pane lives only as long as the command it runs, so its pane identity is the whole of it.
+  if [ "$self" = 1 ]; then
+    OPENCODE_PID=$(oh_opencode_ancestor) || { echo "oh-spawn: --self must run inside the opencode session it registers" >&2; return 1; }
+    OPENCODE_STARTED=$(oh_lstart "$OPENCODE_PID")
+  fi
+}
+register() {  # register <pane> <socket>: the registry maps a pane back to its project and agent
+  local dir key
+  identify "$1" "$2" || return 1
+  dir=$(oh_registry_dir); mkdir -p "$dir"; key=$(oh_pane_key "$2" "$1")
+  jq -n --arg project "$ROOT" --arg agent "$agent" --arg pane "$1" --arg socket "$2" --arg now "$(oh_now)" \
+    --arg ppid "$PANE_PID" --arg pstarted "$PANE_STARTED" --arg oid "$OPENCODE_PID" --arg ost "$OPENCODE_STARTED" \
+    '{project:$project, agent:$agent, pane:$pane, socket:$socket, created:$now, pane_pid:$ppid, pane_started:$pstarted}
+     + (if $oid != "" then {opencode_pid:$oid, opencode_started:$ost} else {} end)' > "$dir/$key.json.tmp$$" \
+    && mv "$dir/$key.json.tmp$$" "$dir/$key.json"
+}
+upsert_team() {  # upsert_team <json object for the agent>: one entry per agent name
+  oh_team_edit "$ROOT" '.agents = ([.agents[]? | select(.name != $a.name)] + [$a])' --argjson a "$1" \
+    || oh_die 1 "could not record $agent in team.json"
+}
+
+if [ "$self" = 1 ]; then
+  # The calling pane is the owner's own: it is registered and recorded in team.json, never on the manifest, because
+  # oh-cleanup kills every pane the manifest names.
+  # registering again (after a restart, say) keeps the hub this orchestrator was registered with, unless told --no-hub
+  if [ -z "$hub" ] && [ "$nohub" = 0 ]; then
+    hub=$(oh_self_entry "$ROOT" | jq -r --arg a "$agent" 'select(.name == $a) | .hub // empty' 2>/dev/null)
+    oh_is_session_name "$hub" || hub=""
+  fi
+  # registering again keeps the handoff path this orchestrator was registered with, unless given another
+  [ -n "$handoff" ] || handoff=$(jq -r --arg a "$agent" '[.agents[]? | select(.name == $a) | .handoff][0] // empty' "$STATE/team.json" 2>/dev/null)
+  register "$pane" "$socket" || exit $?
+  # The window: the one given, else the one this agent's record holds, else none. It is never guessed here: oh-context assumes one for a reading, and says so.
+  if [ "$wgiven" = 0 ]; then
+    window=""
+    [ -n "$window" ] || window=$(jq -r --arg a "$agent" '[.agents[]? | select(.name == $a) | .window][0] // empty | select(type == "number" and . > 0)' "$STATE/team.json" 2>/dev/null)
+  fi
+  # an earlier version gave a hub-launched orchestrator an MCP file beside its pane record (it may hold server secrets): none is written now, and a stale one is removed
+  if oh_delegate_for_project "$ROOT"; then
+    rm -f "$OH_DG_HUB/$OH_HUB_DIR/panes/$OH_DG_PROJECT-mcp.json"   # an earlier version wrote an MCP file here
+  elif [ -n "${OH_AWAY_HUB:-}" ] && [ -d "$OH_AWAY_HUB/$OH_HUB_DIR" ]; then
+    amn=$(jq -r --arg h "$OH_AWAY_HUB" --arg r "$ROOT" '.projects[]? | select((.home | if startswith("/") then . else $h + "/" + . end) == $r) | .name' "$OH_AWAY_HUB/$OH_HUB_DIR/projects.json" 2>/dev/null | head -1)
+    ! oh_is_agent_name "$amn" || rm -f "$OH_AWAY_HUB/$OH_HUB_DIR/panes/$amn-mcp.json"
+  fi
+  # the session's own name, as agents are told to report to it (oh_orchestrator_name reads it live; this is its fallback).
+  # opencode writes no session name anywhere: the title the provider gives the session is read, when it matches the name rule
+  sid=$(oh_session_id "$ROOT" 2>/dev/null)
+  [ -n "$sid" ] && [ -n "$oname" ] || true
+  [ -n "$oname" ] || { oname=$(oh_session_title "$sid" 2>/dev/null); oh_is_session_name "$oname" || oname=""; }
+  upsert_team "$(jq -nc --arg n "$agent" --arg p "$pane" --arg s "$socket" --arg w "$window" --arg pp "$PANE_PID" --arg ps "$PANE_STARTED" --arg cp "$OPENCODE_PID" --arg cs "$OPENCODE_STARTED" --arg nf "$oname" --arg hub "$hub" --arg hf "$handoff" --arg sid "$sid" \
+    '{name:$n, pane:$p, socket:$s, pane_pid:$pp, pane_started:$ps} + (if $w != "" then {window:($w | tonumber)} else {} end) + (if $cp != "" then {opencode_pid:$cp, opencode_started:$cs} else {} end) + (if $nf != "" then {name_full:$nf} else {} end) + (if $hub != "" then {hub:$hub} else {} end) + (if $hf != "" then {handoff:$hf} else {} end) + (if $sid != "" then {session_id:$sid} else {} end)')"
+  # The session in this pane is recorded here, from the session list (the same source oh-context reads): the session's own record.
+  # The hub's note is separate and written by the plugin for the hub folder.
+  if [ -n "$sid" ]; then
+    oh_write_session "$ROOT" "$agent" "$sid" self || echo "$OH_PREFIX: could not record $agent's session; oh-context reads ? until its next /compact" >&2
+  else
+    rm -f "$STATE/team/$agent/session.json"
+    echo "$OH_PREFIX: no session recorded in $ROOT yet; oh-context reads ? until the session exists" >&2
+  fi
+  echo "$pane"; exit 0
+fi
+
+cwd="$ROOT"
+if [ -n "$wt" ]; then
+  if [ -e "$wt" ]; then
+    "$OH_BIN/oh-manifest" list --kind worktree | jq -e --arg p "$wt" 'select(.path == $p)' >/dev/null \
+      || oh_die 4 "$wt exists and openhouse did not create it"
+  else
+    git -C "$ROOT" worktree add -q -b "$branch" "$wt" "$base" || oh_die 4 "git worktree add failed for $wt"
+    "$OH_BIN/oh-manifest" add worktree path="$wt" base="$base" >/dev/null || exit $?
+  fi
+  cwd="$wt"
+  # opencode has no folder-trust dialog: nothing to warn.
+fi
+mkdir -p "$STATE/team/$agent" "$STATE/handoffs"
+# a respawn's role and rules are these very copies
+[ "$role" -ef "$STATE/team/$agent/role.md" ] || cp "$role" "$STATE/team/$agent/role.md"
+[ "$rules" -ef "$STATE/team/$agent/RULES.md" ] || cp "$rules" "$STATE/team/$agent/RULES.md"
+hfile="$STATE/handoffs/$agent.md"; [ -z "$handoff" ] || hfile=$handoff
+if [ ! -f "$hfile" ]; then
+  printf '# %s handoff\n\n## START HERE\n\nI am %s-%s. Report only to %s. Read %s/team/%s/ (my role and the rules) first, then wait for its first message before any work.\n' \
+    "$agent" "$project" "$agent" "$(oh_orchestrator_name "$ROOT")" "$OH_STATE_DIR" "$agent" > "$hfile"
+fi
+
+# No --session: an agent goes beside the pane that spawns it (the orchestrator's own tmux session), when that pane is on the server
+# the agent is spawned on; outside tmux, or on another server, it goes to the project's own session as before.
+if [ -z "$session" ] && [ -n "${TMUX_PANE:-}" ] && [ -n "${TMUX:-}" ]; then
+  here=$(oh_tmux display-message -p -t "$TMUX_PANE" '#{socket_path}'$'\t''#{session_name}' 2>/dev/null) || here=""
+  [ -n "$here" ] && [ "${here%%$'\t'*}" = "${TMUX%%,*}" ] && session="${here#*$'\t'}"
+fi
+session=${session:-oh-$(oh_project_key "$ROOT")}
+# exec: the pane's own process must BE opencode, not a shell that happens to exec its last command; a shell that does not
+# (fish, a startup file that sets a trap, `cmd; :`) would otherwise stay as the pane's process.
+# There is no --model/--effort flag for a pane session in opencode: the role and rules ride on the handoff, and the
+# model is whatever the owner's opencode.json selects (the --model/--effort arguments are recorded in team.json and
+# passed to a future opencode-run-based launch, and are noted here once).
+# --resume: the agent's own recorded session, when it is still there and no live process already holds it (the owner resumed it by hand:
+# a second process on one conversation would fork it); otherwise today's respawn from the handoff
+resume_id=""
+if [ "$resume" = 1 ]; then
+  sid=$(oh_json_get "$STATE/team/$agent/session.json" .session_id)
+  if [ -n "$sid" ] && oh_session_exists "$sid" && ! oh_session_holder "$sid" >/dev/null; then
+    resume_id=$sid
+  fi
+fi
+extra=(); [ -z "$resume_id" ] || extra=(--session "$resume_id")
+# bypass: the marker and the hook's variables; any other mode gets none of it
+OH_BP_ENVS=(); OH_BP_ARGS=()
+rm -f "$STATE/team/$agent/away-mcp.json"   # an earlier version wrote an MCP file here, which may hold server secrets
+# Chrome: only for an away (bypass) launch, with the owner's switch on (Chrome in tools=) and the grant held by this very session (it carries
+# OH_AWAY_CHROME=1). A request made now that fails is refused; a respawn of an agent recorded with Chrome drops it, and says so (team.json
+# is not protected when the owner turns the hook off, so the record alone grants nothing).
+if [ "$chrome" = 1 ]; then
+  why=""
+  if [ "$mode" != bypassPermissions ]; then why="Chrome is only turned off for away launches"
+  else
+    oh_delegate_for_project "$ROOT" || why="the owner's delegate file is not valid for this project"
+    [ -n "$why" ] || oh_delegate_chrome_on || why="the owner's delegate file does not turn Chrome on (oh-hub away --chrome)"
+    if [ -z "$why" ]; then
+      oh_chrome_caller; case $? in
+        0) ;;
+        2) why="this session's launch environment cannot be read, so its Chrome grant cannot be checked" ;;
+        *) why="this session was not granted Chrome (it carries no OH_AWAY_CHROME=1), so it cannot pass Chrome on" ;;
+      esac
+    fi
+  fi
+  if [ -n "$why" ]; then
+    [ -z "$respawn" ] || [ "$chromeasked" = 1 ] || { echo "$OH_PREFIX: $agent is respawned without Chrome: $why" >&2; chrome=0; why=""; }
+    [ -z "$why" ] || oh_die 4 "$why"
+  fi
+fi
+if [ "$mode" = bypassPermissions ]; then oh_bypass_launch "$ROOT" "$chrome" || oh_die 4 "cannot prepare the away launch for $agent${OH_DELEGATE_WHY:+: $OH_DELEGATE_WHY}"; fi
+cmd="$(oh_guard_launch)exec $(printf '%q ' opencode ${extra[@]+"${extra[@]}"} ${OH_BP_ARGS[@]+"${OH_BP_ARGS[@]}"})"
+oh_away_envs_complete
+envs=(-e "OH_AGENT=$agent" -e "OH_PROJECT=$ROOT" -e "OPENHOUSE_HOME=$(oh_home)" ${OH_BP_ENVS[@]+"${OH_BP_ENVS[@]}"})
+[ -n "${OH_TMUX_SOCKET:-}" ] && envs+=(-e "OH_TMUX_SOCKET=$OH_TMUX_SOCKET")
+pane=$(oh_open_window "$session" "$agent" "$cwd" "$cmd" "${envs[@]}") || exit $?
+socket=$(oh_tmux display-message -p -t "$pane" '#{socket_path}') || exit $?
+"$OH_BIN/oh-manifest" add tmux socket="$socket" pane="$pane" agent="$agent" >/dev/null || exit $?   # first: what is on the manifest can be cleaned up
+register "$pane" "$socket" || exit $?
+upsert_team "$(jq -nc --arg n "$agent" --arg p "$pane" --arg s "$socket" --arg m "$model" --arg e "$effort" --arg mode "$mode" \
+  --arg wt "$wt" --arg b "$branch" --arg sess "$session" --arg w "$window" --arg pp "$PANE_PID" --arg ps "$PANE_STARTED" --arg hf "$handoff" --argjson ch "$([ "$chrome" = 1 ] && echo true || echo false)" \
+  '{name:$n, pane:$p, socket:$s, model:$m, effort:$e, mode:$mode, worktree:$wt, branch:$b, session:$sess, pane_pid:$pp, pane_started:$ps}
+   + (if $ch then {chrome:true} else {} end)
+   + (if $w != "" then {window:($w | tonumber)} else {} end)
+   + (if $hf != "" then {handoff:$hf} else {} end)')"
+
+wait_idle "$pane" "$still" "$maxwait"; rc=$?
+case "$rc" in
+  0) ;;
+  3) echo "$OH_PREFIX: a dialog is waiting in pane $pane ($agent): answer it yourself; nothing was typed" >&2; exit 5 ;;
+  *) echo "$OH_PREFIX: pane $pane ($agent) never went idle within ${maxwait}s; nothing was sent" >&2; exit 1 ;;
+esac
+if [ -n "$resume_id" ]; then line=$(oh_resume_line "$ROOT" "$agent"); else line=$(oh_pickup_line "$project" "$ROOT" "$agent"); fi
+oh_tmux send-keys -t "$pane" -l "$line"
+oh_tmux send-keys -t "$pane" Enter
+echo "$pane"

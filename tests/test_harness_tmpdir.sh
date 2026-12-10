@@ -6,7 +6,7 @@
 t_setup
 SCR="$T_TMP/scr"; mkdir -p "$SCR"; : > "$SCR/sentinel"
 case "$SCR" in "$T_TMP"/*) ok "the scratch folder is inside this test's T_TMP" ;; *) bad "the scratch folder is outside T_TMP: stopping"; exit 2 ;; esac
-LIB="$HH_REPO_ROOT/tests/lib.sh"
+LIB="$OH_REPO_ROOT/tests/lib.sh"
 cat > "$T_TMP/tiny.sh" <<T
 . "$LIB"
 t_setup
@@ -36,7 +36,7 @@ assert_contains "...and says started" "$out" "started"
 
 echo "-- the tests that make their own scratch folder"
 for t in test_testlib.sh test_run.sh; do
-  out=$(cd "$SCR" && TMPDIR="$MISSING" bash "$HH_REPO_ROOT/tests/$t" 2>&1 </dev/null); rc=$?
+  out=$(cd "$SCR" && TMPDIR="$MISSING" bash "$OH_REPO_ROOT/tests/$t" 2>&1 </dev/null); rc=$?
   assert_eq "$t with a TMPDIR that does not exist: exit 2" "$rc" "2"
   assert_contains "...and says why" "$out" "mkdir -p it first"
   [ -d "$SCR" ] && [ -e "$SCR/sentinel" ] && ok "...and the current folder survives" || bad "$t removed the current folder"
@@ -44,7 +44,7 @@ done
 
 echo "-- t_teardown removes only a harness folder"
 td() {  # td <folder>: a teardown whose T_TMP is that folder, in a shell of its own, started from the scratch folder; sets ERR
-  ERR=$(cd "$SCR" && HH_TMUX_SOCKET="$SCR/none.sock" bash -c '. "$1"; T_TMP="$2"; t_teardown; echo "T_TMP=[$T_TMP]"' _ "$LIB" "$1" 2>&1 </dev/null)
+  ERR=$(cd "$SCR" && OH_TMUX_SOCKET="$SCR/none.sock" bash -c '. "$1"; T_TMP="$2"; t_teardown; echo "T_TMP=[$T_TMP]"' _ "$LIB" "$1" 2>&1 </dev/null)
 }
 PLAIN="$T_TMP/plain"; mkdir -p "$PLAIN"; : > "$PLAIN/keep"; : > "$PLAIN/run.owner"   # even one that holds a run.owner
 td "$PLAIN"; [ -e "$PLAIN/keep" ] && ok "a folder not named hhtest.?????? is not removed" || bad "a plain folder was removed"

@@ -2,8 +2,8 @@
 # The delete guard for rsync: only a call with a --delete option is judged, by its destination (the last operand), and only when that is a
 # local path. Everything else goes to the real rsync unchanged.
 gd=$(cd "$(dirname "$0")" 2>/dev/null && pwd -P) || exit 2
-. "$gd/../hh-lib.sh" || exit 2
-hh_guard_enter rsync || exit 2
+. "$gd/../oh-lib.sh" || exit 2
+oh_guard_enter rsync || exit 2
 dels=0; dest=""; have=0; skip=0
 for a in "$@"; do
   if [ "$skip" = 1 ]; then skip=0; continue; fi
@@ -18,8 +18,8 @@ done
 if [ "$dels" = 1 ] && [ "$have" -ge 1 ]; then
   pre=${dest%%:*}
   if [ "$pre" = "$dest" ] || [ "${pre#*/}" != "$pre" ]; then   # no colon before a slash: not a remote destination
-    hh_guard_judge rsync "$dest" || exit 1
+    oh_guard_judge rsync "$dest" || exit 1
   fi
 fi
-real=$(hh_guard_real rsync "$gd") || exit 127
+real=$(oh_guard_real rsync "$gd") || exit 127
 exec "$real" "$@"

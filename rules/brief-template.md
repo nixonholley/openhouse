@@ -20,9 +20,9 @@ DONE WHEN
 CONSTRAINTS
 - Worktree/branch: <own worktree path and branch, or read-only>
 - Files: <what may be touched, what may not>
-- Commits: <--style <S> (userConfig commit_style), --attribution <allow|deny> (hh-settings allow_attribution); no push>
-- Heavy jobs: through hh-slot; paid steps only on the owner's word (state any price)
-- Rules: .hivehouse/team/<agent>/RULES.md and your role file beside it
+- Commits: <--style <S> (userConfig commit_style), --attribution <allow|deny> (oh-settings allow_attribution); no push>
+- Heavy jobs: through oh-slot; paid steps only on the owner's word (state any price)
+- Rules: .openhouse/team/<agent>/RULES.md and your role file beside it
 
 REPORT BACK
 Verdict first (DONE / BLOCKED / FAIL), then evidence (commands, log path, tip hash), then what was not run and why.

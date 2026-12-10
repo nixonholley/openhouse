@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Context level from the session itself, read through opencode's own store (session_v2/session_message in
+# ~/.local/share/opencode/opencode.db), not from any file the statusline wrote.
+# oh-context <agent> [--window <tokens>] | --all.  Exit: 2 no project / no session or usable usage, 3 .openhouse
+# tracked, 4 bad window, 64 usage. The window is --window, else the agent's `window` in team.json (written at spawn),
+# else $OH_WINDOW_DEFAULT when nothing recorded it. It is never inferred from a model name. A window that was not given is a guess,
+# and the reading says so: "45 (window assumed 1000000)", or, when the tokens exceed that guess, "1500000 tokens (window unknown)": never a percent
+# over 100. An agent that is no longer running as recorded (after a restart,
+# say) keeps its last level and is marked: "45 (not running)"; one that cannot be told about is not.
+set -u
+. "$(dirname "$0")/oh-lib.sh"
+ROOT=$(oh_project_root) || exit $?
+STATE="$ROOT/$OH_STATE_DIR"
+if [ -n "$(git -C "$ROOT" ls-files -- "$OH_STATE_DIR")" ]; then
+  oh_die 3 "files under $OH_STATE_DIR/ are tracked by git; untrack them before using openhouse here"
+fi
+wsrc() {  # wsrc <agent> [window]: "<arg|recorded|guess> <window>", the one place the window's source is decided
+  local a="$1" win="${2:-}"
+  [ -n "$win" ] && { echo "arg $win"; return 0; }
+  win=$(jq -r --arg a "$a" '[.agents[]? | select(.name == $a) | .window][0] // empty' "$STATE/team.json" 2>/dev/null)
+  case "$win" in ''|*[!0-9]*|0) echo "guess $OH_WINDOW_DEFAULT" ;; *) echo "recorded $win" ;; esac
+}
+pct() {  # pct <agent> [window]
+  local a="$1" s sid used src
+  s="$STATE/team/$a/session.json"
+  sid=$(oh_json_get "$s" .session_id 2>/dev/null)
+  if [ -z "$sid" ]; then return 2; fi
+  used=$(oh_transcript_used "$sid")
+  [ -n "$used" ] || return 2
+  src=$(wsrc "$a" "${2:-}")
+  case "$src" in
+    arg*) echo $(( used * 100 / ${src#* } )) ;;
+    *) oh_assumed_level "$used" "${src#* }" ;;
+  esac
+}
+mark() { oh_team_agent_is "$ROOT" "$1"; [ $? -eq 1 ] && printf ' (not running)'; return 0; }   # mark <agent>
+if [ "${1:-}" = "--all" ]; then
+  [ -f "$STATE/team.json" ] || oh_die 2 "no team recorded"
+  for a in $(jq -r '.agents[].name' "$STATE/team.json"); do printf '%s %s%s\n' "$a" "$(pct "$a" || echo '?')" "$(mark "$a")"; done
+  exit 0
+fi
+[ -n "${1:-}" ] || oh_die 64 "usage: oh-context <agent> [--window n | --source] | --all"
+w=""
+if [ "${2:-}" = "--source" ]; then  # where the window comes from, for the plugin's context hook: measured, given (recorded) or guess
+  pct "$1" >/dev/null || oh_die 2 "no session or transcript recorded for $1"
+  case "$(wsrc "$1")" in guess*) echo guess ;; *) echo given ;; esac
+  exit 0
+fi
+if [ "${2:-}" = "--window" ]; then
+  w="${3:-}"; case "$w" in ''|*[!0-9]*|0) oh_die 4 "--window must be a positive number: $w" ;; esac
+fi
+v=$(pct "$1" "$w") || oh_die 2 "no session or transcript recorded for $1"
+printf '%s%s\n' "$v" "$(mark "$1")"

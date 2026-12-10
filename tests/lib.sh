@@ -1,48 +1,50 @@
 #!/usr/bin/env bash
 # Shared test helpers. Every test runs in its own scratch dirs and its own tmux server.
 set -u
-HH_REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-# PATH: the fake claude first, so no test can start a real one; then this repo's bin; then the caller's PATH without any other plugin's
-# bin/ (an entry whose parent holds .claude-plugin/plugin.json), so a suite started from a session that has another generation of
-# these tools on its PATH can never reach them by a name this repo's bin does not shadow (the 7 Oct leak). By identity, not by name.
+OH_REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+# PATH: the fake opencode first, so no test can start a real one; then this repo's bin; then the caller's PATH without any other plugin's
+# bin/ (an entry whose parent holds .opencode/plugins/openhouse/package.json), so a suite started from a session that has another
+# generation of these tools on its PATH can never reach them by a name this repo's bin does not shadow. By identity, not by name.
 t_path_without_foreign_plugins() {
   local e r out="" IFS=:
   for e in $PATH; do
     [ -n "$e" ] || continue
-    if [ -f "$e/../.claude-plugin/plugin.json" ]; then r=$(cd "$e" 2>/dev/null && pwd -P); [ "$r" = "$HH_REPO_ROOT/bin" ] || continue; fi
+    if ls "$e/../.opencode/plugins/"*/package.json >/dev/null 2>&1; then r=$(cd "$e" 2>/dev/null && pwd -P); [ "$r" = "$OH_REPO_ROOT/bin" ] || continue; fi
     out="${out:+$out:}$e"
   done
   printf '%s\n' "$out"
 }
-export PATH="$HH_REPO_ROOT/tests/bin:$HH_REPO_ROOT/bin:$(t_path_without_foreign_plugins)"
+export PATH="$OH_REPO_ROOT/tests/bin:$OH_REPO_ROOT/bin:$(t_path_without_foreign_plugins)"
 # The names, stated here for every test and spelled in no other test (tests/test_names.sh holds it to that). They are written out,
 # not read from bin/, so that a name changed there alone fails the tests. The plugin's name is read from plugin.json, the one
 # place it lives.
-T_STATE='.hivehouse'                       # a project's state folder
-T_HUB='.hivehouse-hub'                     # the hub's folder
-T_HOMEDIR='.hivehouse'                     # the per-user home, under $HOME
+T_STATE='.openhouse'                       # a project's state folder
+T_HUB='.openhouse-hub'                     # the hub's folder
+T_HOMEDIR='.openhouse'                     # the per-user home, under $HOME
 T_CUSTOM='custom'                           # the override folder, under a project's state folder and under the per-user home
-T_MAC_BASE='/Library/Application Support/hivehouse'   # the delegate files' folder, and the machine slot's, on macOS
-T_LINUX_BASE='/etc/hivehouse'              # the delegate files' folder on Linux
-T_LINUX_SLOT='/var/lib/hivehouse/slot'     # the machine slot on Linux
-T_DELEGATE_TAG='hivehouse-delegate'        # the delegate file's first word
+T_MAC_BASE='/Library/Application Support/openhouse'   # the delegate files' folder, and the machine slot's, on macOS
+T_LINUX_BASE='/etc/openhouse'              # the delegate files' folder on Linux
+T_LINUX_SLOT='/var/lib/openhouse/slot'     # the machine slot on Linux
+T_DELEGATE_TAG='openhouse-delegate'        # the delegate file's first word
 T_DELEGATE_LINE1="$T_DELEGATE_TAG 1"        # a version 1 file's first line (0.5.0 wrote it; still read)
 T_DELEGATE_LINE2="$T_DELEGATE_TAG 2"        # a version 2 file's first line (0.5.1 wrote it; still read)
 T_DELEGATE_LINE3="$T_DELEGATE_TAG 3"        # a version 3 file's first line (0.5.2 wrote it; still read)
 T_DELEGATE_LINE4="$T_DELEGATE_TAG 4"        # a version 4 file's first line (0.5.4 wrote it: adds peers=; still read)
 T_DELEGATE_LINE5="$T_DELEGATE_TAG 5"        # a version 5 file's first line (0.5.7 writes it: adds hook=on|off)
 T_PEER_LOG='peers.jsonl'                  # the hub's audit log of sends to peers, in its folder
-T_PREFIX='hivehouse'                       # what a message begins with: "<prefix>: ..."
-T_PANE='hivehouse-hub'                     # the hub screen's pane
-T_PLUGIN=$(jq -r .name "$HH_REPO_ROOT/.claude-plugin/plugin.json")
-T_WINDOW=1000000                           # the one default context window (tokens): Claude Code's own
+T_PREFIX='openhouse'                       # what a message begins with: "<prefix>: ..."
+T_PANE='openhouse-hub'                     # the hub screen's pane
+T_PLUGIN=$(jq -r .name "$OH_REPO_ROOT/.opencode/plugins/openhouse/package.json")
+T_PLUGIN_DIR="$OH_REPO_ROOT/.opencode/plugins/openhouse"
+export T_PLUGIN_DIR T_PLUGIN
+T_WINDOW=1000000                           # the one default context window (tokens)
 FAILS=0
 T_TMP=""
 # A run's ledger: what it started, so that whatever ends it (an assertion, a signal, a kill) the next teardown can
 # finish it. A process is recorded as pid TAB start time, the moment $! names it (the start time is fixed at fork and an
 # exec does not move it); it is signalled only while that pid still has that start time, which a recycled pid would
 # have to share to the second, and never when it is this shell or above it.
-t_lstart() { ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//;s/ *$//'; }   # hh_lstart's reading: the reaper shares no code with what it tests
+t_lstart() { ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//;s/ *$//'; }   # oh_lstart's reading: the reaper shares no code with what it tests
 t_track() {  # t_track <pid>...: record processes the test started
   local p
   for p in "$@"; do printf '%s\t%s\n' "$p" "$(t_lstart "$p")" >> "$T_TMP/run.ledger"; done
@@ -57,7 +59,7 @@ t_outside_tmp() {  # t_outside_tmp -> a fresh dir under /tmp (not under $T_TMP),
 # The start time ps prints is written in the language of the caller's locale ("Thu Oct  8 ..." in C, "Thu  8 Oct ..." in en_GB, "jeu.  8 oct. ..."
 # in fr_FR), and a run is judged by a later run that may use another one: comparing the text would sweep a live run. A start time is
 # reduced to the numbers every language shares, its HH:MM:SS, its year and its day, and the pid's own start time is read in C. The same
-# reduction as hh_lstart_fp in bin/hh-lib.sh, written out here so that the reaper still shares no code with what it tests.
+# reduction as oh_lstart_fp in bin/oh-lib.sh, written out here so that the reaper still shares no code with what it tests.
 t_lstart_fp() {  # t_lstart_fp <start time text>: "HH:MM:SS YYYY D", or nothing when it does not hold exactly one of each
   local w t="" y="" d="" nt=0 ny=0 nd=0 ws
   IFS=' ' read -r -a ws <<< "$1"
@@ -135,7 +137,7 @@ t_allowlist_env() {
   local v
   for v in $(compgen -e); do
     case "$v" in
-      HOME|PATH|USER|LOGNAME|SHELL|TERM|TMPDIR|TZ|LANG|LC_*|PWD|OLDPWD|SHLVL|_|HH_CLEANUP_TEST) ;;
+      HOME|PATH|USER|LOGNAME|SHELL|TERM|TMPDIR|TZ|LANG|LC_*|PWD|OLDPWD|SHLVL|_|OH_CLEANUP_TEST|T_PLUGIN_DIR|T_PLUGIN) ;;
       *) unset "$v" ;;
     esac
   done
@@ -147,7 +149,7 @@ t_check_socket_path() {
   base=$(cd -P "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P) || base=${TMPDIR:-/tmp}
   n=$(( ${#base} + ${#T_SOCKET_TAIL} ))
   if [ "$n" -gt 103 ]; then
-    echo "tests: TMPDIR is too long: the test tmux socket would be $n characters ($base$T_SOCKET_TAIL), over the 103 a socket path may have. Set a shorter one: at most 79 characters once resolved (/tmp is /private/tmp, 12), for example mkdir -p /tmp/hh-test && TMPDIR=/tmp/hh-test" >&2
+    echo "tests: TMPDIR is too long: the test tmux socket would be $n characters ($base$T_SOCKET_TAIL), over the 103 a socket path may have. Set a shorter one: at most 79 characters once resolved (/tmp is /private/tmp, 12), for example mkdir -p /tmp/oh-test && TMPDIR=/tmp/oh-test" >&2
     exit 2
   fi
 }
@@ -164,11 +166,14 @@ t_setup() {
   T_TMP=$(cd "$T_TMP" 2>/dev/null && pwd -P) || { T_TMP=""; echo "tests: the run folder under TMPDIR=$base cannot be entered" >&2; exit 2; }
   case "$T_TMP" in "$base"/hhtest.??????) [ -d "$T_TMP" ] ;; *) false ;; esac || { T_TMP=""; echo "tests: the run folder is not a hhtest.XXXXXX folder directly under TMPDIR=$base" >&2; exit 2; }
   printf '%s\t%s\n' "$$" "$(t_lstart $$)" > "$T_TMP/run.owner"
-  export HIVEHOUSE_HOME="$T_TMP/home"; mkdir -p "$HIVEHOUSE_HOME"
-  export HH_TMUX_SOCKET="$T_TMP/tmux.sock"
-  # Claude Code's settings are the run's own, never the machine's: the user's, through CLAUDE_CONFIG_DIR, and managed
-  export CLAUDE_CONFIG_DIR="$T_TMP/claude-config" HH_MANAGED_SETTINGS="$T_TMP/managed-settings.json"; mkdir -p "$CLAUDE_CONFIG_DIR"
-  export HH_SLOT_LOCAL=1   # no test meets the machine's real slot folder
+  export OPENHOUSE_HOME="$T_TMP/home"; mkdir -p "$OPENHOUSE_HOME"
+  export OH_TMUX_SOCKET="$T_TMP/tmux.sock"
+  # opencode's settings are the run's own, never the machine's: the user's, through OPENCODE_CONFIG_DIR
+  export OPENCODE_CONFIG_DIR="$T_TMP/opencode-config"; mkdir -p "$OPENCODE_CONFIG_DIR"
+# a scratch opencode state dir: the fake session list and the sqlite the library reads, both under the run folder
+export OPENCODE_STATE_DIR="$T_TMP/opencode-state"; mkdir -p "$OPENCODE_STATE_DIR"
+
+  export OH_SLOT_LOCAL=1   # no test meets the machine's real slot folder
   trap t_teardown EXIT
   trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP   # exit runs the EXIT trap, so a signal tears down too
 }
@@ -178,12 +183,12 @@ t_teardown() {  # idempotent: called by the trap and by tests that end explicitl
   case "${T_TMP##*/}" in hhtest.??????) [ -d "$T_TMP" ] && [ ! -L "$T_TMP" ] && [ -O "$T_TMP" ] && [ -f "$T_TMP/run.owner" ] ;; *) false ;; esac || {
     echo "tests: not removing $T_TMP: it is not a run folder (a real folder of yours, named hhtest.XXXXXX, holding run.owner)" >&2; T_TMP=""; return 0; }
   t_reap_groups "$T_TMP"; t_reap "$T_TMP"
-  tmux -S "$HH_TMUX_SOCKET" kill-server 2>/dev/null || true
+  tmux -S "$OH_TMUX_SOCKET" kill-server 2>/dev/null || true
   t_remove_dirs "$T_TMP"
   rm -rf -- "${T_TMP:?}"; T_TMP=""
 }
-t_plugin_beside() {  # t_plugin_beside <a copy of bin/>: plugin.json where bin/hh-lib.sh looks for it, one folder up (hh_plugin_name)
-  mkdir -p "$1/../.claude-plugin" && cp "$HH_REPO_ROOT/.claude-plugin/plugin.json" "$1/../.claude-plugin/plugin.json"
+t_plugin_beside() {  # t_plugin_beside <a copy of bin/>: the plugin's manifest where bin/oh-lib.sh looks for it, one folder up (oh_plugin_name, oh_option_default)
+  mkdir -p "$1/../.opencode/plugins/openhouse" && cp "$OH_REPO_ROOT/.opencode/plugins/openhouse/package.json" "$OH_REPO_ROOT/.opencode/plugins/openhouse/defaults.json" "$1/../.opencode/plugins/openhouse/"
 }
 # t_run_printed <lines>: runs each command line a tool printed for an administrator (sudo lines) or for the owner, as this user: sudo
 # dropped and root:<group> read as this user and group, so a line that BSD chmod, chown or mkdir cannot read (an option after its
@@ -208,10 +213,10 @@ t_repo() {  # t_repo <name> -> prints path of a fresh git repo with one commit
 # line is replaced only if it is found exactly once; production has no override of its own. Prints the copy's folder.
 t_delegate_bin() {
   local d="$T_TMP/delegate-bin" n
-  rm -rf "$d"; mkdir -p "$d"; cp -R "$HH_REPO_ROOT/bin/." "$d/"; t_plugin_beside "$d"
-  n=$(grep -c '^hh_delegate_now() { hh_delegate_read "$(hh_delegate_path)" 0; }$' "$d/hh-lib.sh")
+  rm -rf "$d"; mkdir -p "$d"; cp -R "$OH_REPO_ROOT/bin/." "$d/"; t_plugin_beside "$d"
+  n=$(grep -c '^oh_delegate_now() { oh_delegate_read "$(oh_delegate_path)" 0; }$' "$d/oh-lib.sh")
   [ "$n" = 1 ] || { echo "t_delegate_bin: the production line matched $n times" >&2; return 1; }
-  awk -v f="$1" -v u="$(id -u)" '/^hh_delegate_now\(\) \{ hh_delegate_read / { print "hh_delegate_now() { hh_delegate_read \"" f "\" " u "; }"; next } { print }' "$d/hh-lib.sh" > "$d/hh-lib.sh.new" && mv "$d/hh-lib.sh.new" "$d/hh-lib.sh"
+  awk -v f="$1" -v u="$(id -u)" '/^oh_delegate_now\(\) \{ oh_delegate_read / { print "oh_delegate_now() { oh_delegate_read \"" f "\" " u "; }"; next } { print }' "$d/oh-lib.sh" > "$d/oh-lib.sh.new" && mv "$d/oh-lib.sh.new" "$d/oh-lib.sh"
   printf '%s\n' "$d"
 }
 # t_slot_bin <machine slot folder> [<owner uid>]: a scratch copy of bin/ in which the two one-line functions that name the machine's
@@ -219,32 +224,32 @@ t_delegate_bin() {
 # it is found exactly once; production has no override of its own. Prints the copy's folder.
 t_slot_bin() {
   local d n; d=$(mktemp -d "$T_TMP/slot-bin.XXXXXX") || return 1
-  rm -rf "$d"; mkdir -p "$d"; cp -R "$HH_REPO_ROOT/bin/." "$d/"; t_plugin_beside "$d"
-  for n in 'hh_machine_slot_dir() { if ' 'hh_machine_slot_owner() { echo 0; }'; do
-    [ "$(grep -c -F -- "$n" "$d/hh-lib.sh")" = 1 ] || { echo "t_slot_bin: the production line '$n' did not match once" >&2; return 1; }
+  rm -rf "$d"; mkdir -p "$d"; cp -R "$OH_REPO_ROOT/bin/." "$d/"; t_plugin_beside "$d"
+  for n in 'oh_machine_slot_dir() { if ' 'oh_machine_slot_owner() { echo 0; }'; do
+    [ "$(grep -c -F -- "$n" "$d/oh-lib.sh")" = 1 ] || { echo "t_slot_bin: the production line '$n' did not match once" >&2; return 1; }
   done
-  awk -v f="$1" -v u="${2:-$(id -u)}" '/^hh_machine_slot_dir\(\) \{ if / { print "hh_machine_slot_dir() { echo \047" f "\047; }"; next }
-    /^hh_machine_slot_owner\(\) \{ echo 0; \}$/ { print "hh_machine_slot_owner() { echo " u "; }"; next } { print }' "$d/hh-lib.sh" > "$d/hh-lib.sh.new" && mv "$d/hh-lib.sh.new" "$d/hh-lib.sh"
+  awk -v f="$1" -v u="${2:-$(id -u)}" '/^oh_machine_slot_dir\(\) \{ if / { print "oh_machine_slot_dir() { echo \047" f "\047; }"; next }
+    /^oh_machine_slot_owner\(\) \{ echo 0; \}$/ { print "oh_machine_slot_owner() { echo " u "; }"; next } { print }' "$d/oh-lib.sh" > "$d/oh-lib.sh.new" && mv "$d/oh-lib.sh.new" "$d/oh-lib.sh"
   printf '%s\n' "$d"
 }
 # t_base_bin <folder name> <base>: a scratch copy of bin/ in which the one line that names the folder of the delegate files gives <base>
-# instead, so the lines `hh-hub away` and `back` print can be tested against a folder the test controls. Found exactly once. Prints the copy.
+# instead, so the lines `oh-hub away` and `back` print can be tested against a folder the test controls. Found exactly once. Prints the copy.
 t_base_bin() {
   local d="$T_TMP/$1" n
-  rm -rf "$d"; mkdir -p "$d"; cp -R "$HH_REPO_ROOT/bin/." "$d/"; t_plugin_beside "$d"
-  n=$(grep -c '^hh_delegate_base() { if ' "$d/hh-lib.sh")
+  rm -rf "$d"; mkdir -p "$d"; cp -R "$OH_REPO_ROOT/bin/." "$d/"; t_plugin_beside "$d"
+  n=$(grep -c '^oh_delegate_base() { if ' "$d/oh-lib.sh")
   [ "$n" = 1 ] || { echo "t_base_bin: the production line matched $n times" >&2; return 1; }
-  awk -v b="$2" '/^hh_delegate_base\(\) \{ if / { print "hh_delegate_base() { echo \"" b "\"; }"; next } { print }' "$d/hh-lib.sh" > "$d/hh-lib.sh.new" && mv "$d/hh-lib.sh.new" "$d/hh-lib.sh"
+  awk -v b="$2" '/^oh_delegate_base\(\) \{ if / { print "oh_delegate_base() { echo \"" b "\"; }"; next } { print }' "$d/oh-lib.sh" > "$d/oh-lib.sh.new" && mv "$d/oh-lib.sh.new" "$d/oh-lib.sh"
   printf '%s\n' "$d"
 }
 # t_jq_bin <folder name> <candidates>: a scratch copy of bin/ in which the one line that lists where a root-owned jq may be found lists
 # <candidates> (space-separated paths) instead, so the resolver can be tested with paths the test controls. Found exactly once.
 t_jq_bin() {
   local d="$T_TMP/$1" n
-  rm -rf "$d"; mkdir -p "$d"; cp -R "$HH_REPO_ROOT/bin/." "$d/"; t_plugin_beside "$d"
-  n=$(grep -c '^hh_jq_candidates() { echo ' "$d/hh-lib.sh")
+  rm -rf "$d"; mkdir -p "$d"; cp -R "$OH_REPO_ROOT/bin/." "$d/"; t_plugin_beside "$d"
+  n=$(grep -c '^oh_jq_candidates() { echo ' "$d/oh-lib.sh")
   [ "$n" = 1 ] || { echo "t_jq_bin: the production line matched $n times" >&2; return 1; }
-  awk -v c="$2" '/^hh_jq_candidates\(\) \{ echo / { print "hh_jq_candidates() { echo \"" c "\"; }"; next } { print }' "$d/hh-lib.sh" > "$d/hh-lib.sh.new" && mv "$d/hh-lib.sh.new" "$d/hh-lib.sh"
+  awk -v c="$2" '/^oh_jq_candidates\(\) \{ echo / { print "oh_jq_candidates() { echo \"" c "\"; }"; next } { print }' "$d/oh-lib.sh" > "$d/oh-lib.sh.new" && mv "$d/oh-lib.sh.new" "$d/oh-lib.sh"
   printf '%s\n' "$d"
 }
 # t_env_probe <NAME=value>: starts a process launched with that variable and prints its pid. macOS shows no environment for
@@ -255,19 +260,48 @@ t_env_probe() {  # t_env_probe <NAME=value> [argument]...: the arguments become 
   if command -v codesign >/dev/null 2>&1 && codesign -dv "$n" 2>&1 | grep -q 'Platform identifier'; then return 1; fi
   ( env "$v" "$n" -e 'setTimeout(() => {}, 60000)' "$@" >/dev/null 2>&1 & echo $! )
 }
-# t_node_claude <cwd> [<hh-hub to register the hub with>]: a node script named claude, which runs its arguments as a command in <cwd>
-# (after `hh-hub self --name hub`, when a hh-hub is given), with this test's environment as defaults under whatever the launch gives
-# it. Launched as `[VAR=x] node <script> <command>...`, it is a Claude whose launch environment ps -E can show. Prints its path.
-t_node_claude() {
+# t_node_opencode <cwd> [<oh-hub to register the hub with>]: a node script named opencode, which runs its arguments as a command in <cwd>
+# (after `oh-hub self --name hub`, when a oh-hub is given), with this test's environment as defaults under whatever the launch gives
+# it. Launched as `[VAR=x] node <script> <command>...`, it is an opencode whose launch environment ps -E can show. Prints its path.
+t_node_opencode() {
   local d e; d=$(mktemp -d "$T_TMP/ncl.XXXXXX") || return 1
-  e=$(jq -nc --arg PATH "$PATH" --arg HOME "$HOME" --arg HIVEHOUSE_HOME "${HIVEHOUSE_HOME:-}" --arg HH_TMUX_SOCKET "${HH_TMUX_SOCKET:-}" --arg CLAUDE_CONFIG_DIR "${CLAUDE_CONFIG_DIR:-}" --arg HH_MANAGED_SETTINGS "${HH_MANAGED_SETTINGS:-}" '$ARGS.named')
+  e=$(jq -nc --arg PATH "$PATH" --arg HOME "$HOME" --arg OPENHOUSE_HOME "${OPENHOUSE_HOME:-}" --arg OH_TMUX_SOCKET "${OH_TMUX_SOCKET:-}" --arg OPENCODE_CONFIG_DIR "${OPENCODE_CONFIG_DIR:-}" '$ARGS.named')
   if [ -n "${2:-}" ]; then
-    printf 'const { spawnSync } = require("child_process")\nconst env = Object.assign({}, %s, process.env)\nspawnSync(%s, ["self", "--name", "hub"], { cwd: %s, stdio: "ignore", env })\nconst r = spawnSync(process.argv[2], process.argv.slice(3), { cwd: %s, stdio: "inherit", env })\nprocess.exit(r.status === null ? 1 : r.status)\n' "$e" "\"$2\"" "\"$1\"" "\"$1\"" > "$d/claude"
+    printf 'const { spawnSync } = require("child_process")\nconst env = Object.assign({}, %s, process.env)\nspawnSync(%s, ["self", "--name", "hub"], { cwd: %s, stdio: "ignore", env })\nconst r = spawnSync(process.argv[2], process.argv.slice(3), { cwd: %s, stdio: "inherit", env })\nprocess.exit(r.status === null ? 1 : r.status)\n' "$e" "\"$2\"" "\"$1\"" "\"$1\"" > "$d/opencode"
   else
-    printf 'const { spawnSync } = require("child_process")\nconst env = Object.assign({}, %s, process.env)\nconst r = spawnSync(process.argv[2], process.argv.slice(3), { cwd: %s, stdio: "inherit", env })\nprocess.exit(r.status === null ? 1 : r.status)\n' "$e" "\"$1\"" > "$d/claude"
+    printf 'const { spawnSync } = require("child_process")\nconst env = Object.assign({}, %s, process.env)\nconst r = spawnSync(process.argv[2], process.argv.slice(3), { cwd: %s, stdio: "inherit", env })\nprocess.exit(r.status === null ? 1 : r.status)\n' "$e" "\"$1\"" > "$d/opencode"
   fi
-  printf '%s\n' "$d/claude"
+  printf '%s\n' "$d/opencode"
 }
+# the old name kept as an alias for tests that name it
+t_node_claude() { t_node_opencode "$@"; }
+# t_seed_session <id> <dir> <title> <usage tokens>: writes one assistant message with that usage into the scratch
+# sqlite, and a session entry into the fake opencode session list. Used by the tests that read opencode's own store.
+t_seed_session() {
+  local sid="$1" dir="$2" title="${3:-}" used="${4:-0}" busy="${5:-0}" db sessions
+  db="$OPENCODE_STATE_DIR/opencode.db"
+  python3 - "$db" "$sid" "$dir" "$title" "$used" "$busy" <<'PY'
+import json, sqlite3, sys
+db, sid, dir_, title, used, busy = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5]), int(sys.argv[6])
+conn = sqlite3.connect(db)
+conn.execute("create table if not exists session_v2 (id text primary key, directory text, title text, updated integer, time_busy integer)")
+conn.execute("create table if not exists session_message (id text primary key, session_id text, type text, seq integer, data text)")
+conn.execute("insert or replace into session_v2 (id, directory, title, updated, time_busy) values (?, ?, ?, 1796855355773, ?)", (sid, dir_, title, busy))
+conn.execute("delete from session_message where session_id = ?", (sid,))
+msg = json.dumps({"tokens": {"input": used, "output": 0, "reasoning": 0, "cache": {"read": 0, "write": 0}}})
+conn.execute("insert into session_message (id, session_id, type, seq, data) values (?, ?, 'assistant', 1, ?)", ("m-" + sid, sid, msg))
+conn.commit(); conn.close()
+PY
+  sessions="$T_TMP/sessions.json"
+  if [ -f "$sessions" ]; then
+    jq -c --arg id "$sid" --arg t "$title" --arg d "$dir" '[.[] | select(.id != $id)] + [{id:$id, title:$t, updated:1796855355773, created:1796853368068, projectId:"p", directory:$d}]' "$sessions" > "$sessions.tmp" && mv "$sessions.tmp" "$sessions"
+  else
+    jq -nc --arg id "$sid" --arg t "$title" --arg d "$dir" '[{id:$id, title:$t, updated:1796855355773, created:1796853368068, projectId:"p", directory:$d}]' > "$sessions"
+  fi
+  export OH_FAKE_OPENCODE_SESSIONS="$sessions"
+  printf '%s\n' "$sid"
+}
+
 ok()   { printf '  ok   %s\n' "$1"; }
 bad()  { printf '  FAIL %s\n' "$1"; FAILS=$((FAILS + 1)); }
 assert_eq()       { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: expected [$3] got [$2]"; fi; }
