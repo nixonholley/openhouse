@@ -213,15 +213,18 @@ export default Plugin.define({
     const notedSessions = new Set<string>()
     const notedDisk = new Set<string>()
 
-    // oh-guard-env replacement: prepend the plugin's guard dir to every shell command's PATH.
+    // oh-guard-env replacement: prepend the plugin's bin/guard (the guards come first so they win
+    // over any real rm/find/rsync) and its bin/ (the oh-* executables the skills call bare).
     await ctx.shell.hook("create.before", async (event: any) => {
       try {
         const guardDir = path.join(PLUGIN_ROOT, "bin", "guard")
+        const binDir = path.join(PLUGIN_ROOT, "bin")
         if (!fs.existsSync(guardDir)) return
         const current = event.env?.PATH ?? process.env.PATH ?? ""
-        if (current.split(":").includes(guardDir)) return
+        const parts = current.split(":")
+        if (parts.includes(guardDir) && parts.includes(binDir)) return
         if (!event.env) event.env = {}
-        event.env.PATH = guardDir + ":" + current
+        event.env.PATH = guardDir + ":" + binDir + ":" + current
       } catch { /* never fail the session */ }
     })
 

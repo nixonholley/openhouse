@@ -41,8 +41,14 @@ looks for is in one place, `OH_DIALOG_TEXT` and the pane helpers in `bin/oh-lib.
 changes the screen. **This is unverified against a live opencode session:** the patterns are best-effort, and the status
 and rotation flows have not been run end to end against a real opencode. The hub screen (`tui.tsx`) is unverified.
 
-`oh-*` executables are on the PATH only inside OpenCode sessions where the plugin is enabled. To run one by hand, call it
-by its install path (`opencode plugin list` shows it), for example `<installPath>/bin/oh-slot status`.
+`oh-*` executables are on the PATH inside OpenCode sessions where the plugin is enabled (the plugin prepends the plugin's `bin/` directory to every shell command's PATH). To run one by hand, call it by its install path. For a local checkout that is the repository itself (`<repo>/bin/oh-slot status`); for a global install (`opencode plugin add github:nixonholley/openhouse`) the install path is the plugin's folder in opencode's plugin cache, find it with
+
+```
+find ~/.cache/opencode -maxdepth 6 -path '*openhouse/bin/oh-hub' | head -1
+```
+
+(`opencode plugin list` shows the plugin's id and version, not the path.) The cache path can change with the next plugin
+update, so re-run the find after `opencode plugin update`.
 
 ## Install
 
@@ -76,12 +82,13 @@ Where a step says **ask**, ask the person and wait: never decide it for them.
    person wants any changed; opencode's `plugins` array in `opencode.json` changes them. An unsaved option prints its default and needs no action.
 4. **The hub (optional).** **Ask** whether they want one, and which folder is their work folder: the one that holds
    their projects, never a project itself. On their yes, set it up there:
-   `cd <folder> && <installPath>/bin/oh-hub init`, with the `installPath` that `opencode plugin list` shows for
-   `openhouse` (it refuses inside a repository). Then tell them to run `<installPath>/bin/oh-hub start` in that folder: it opens the hub in a
+   `cd <folder> && <installPath>/bin/oh-hub init`, with the `installPath` from the install section above
+   (the repository for a local checkout; for a global install, the cache folder the find prints) (it refuses inside a repository). Then tell them to run
+   `oh-hub start` in that folder, bare, in a session, or `<installPath>/bin/oh-hub start` in a terminal: it opens the hub in a
    tmux session named `hub`, which opens the hub and offers to group their folders into projects. You cannot start that session for
    them: it is theirs.
-5. **Tell the person what they got:** `/openhouse:start <task>` runs a team on a task inside a project; `<installPath>/bin/oh-hub start`
-   in the work folder opens the hub. Nothing runs until they ask.
+5. **Tell the person what they got:** `/openhouse:start <task>` runs a team on a task inside a project; `oh-hub start`
+   (bare, in a session; `<installPath>/bin/oh-hub start` in a terminal) in the work folder opens the hub. Nothing runs until they ask.
 
 Never: start agents or sessions the person did not ask for, start a session in `bypassPermissions` (openhouse does it only while the owner is away, through the owner's delegate file and `--auto`), install the
 optional i-have-adhd plugin unasked, or push anything.

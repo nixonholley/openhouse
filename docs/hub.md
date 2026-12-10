@@ -8,7 +8,8 @@ One opencode session in the owner's work folder, the folder above every project,
   that folder, and only there, is the hub: the plugin's context hook tells the session (once per session) that it is
   the owner's hub and should load the hub skill (opencode loads no skill at launch: this is the equivalent of the
   Claude Code session hook). The `hub_auto_start` setting turns the note off; then start it with
-  `<installPath>/bin/oh-hub start`. The name belongs to the hub's folder: `oh-hub name <name>` keeps it in
+  `oh-hub start` (bare, in a session, the plugin puts the plugin's `bin/` on PATH; or by install path in a terminal).
+  The name belongs to the hub's folder: `oh-hub name <name>` keeps it in
   `.openhouse-hub/name`, and the hub starts from it (`<name>-2` beside another).
 - **Projects span folders.** A project is its home, the repository its team works from, and any other folders it
   covers (`oh-hub add <project> --home <folder> --repo <folder>...`). The hub proposes the groups from `oh-hub discover`
@@ -38,8 +39,10 @@ One opencode session in the owner's work folder, the folder above every project,
   orchestrator already running outside openhouse is found in opencode's own session records and never doubled. Each
   start asks the owner first, and runs in the owner's local permission mode (`permission_mode_local`, the one openhouse's
   agents run in), made stricter where the project's own `.openhouse/settings.json` says so.
-- **Starting it: `<installPath>/bin/oh-hub start`.** Run in the work folder (`oh-hub` is not on your PATH in a terminal; the plugin's
-  `installPath` is the one `opencode plugin list` shows), it opens the hub in a tmux session named after it, running
+- **Starting it: `oh-hub start`** (bare, in a session, the plugin puts `bin/` on PATH, or by install path in a terminal:
+  `<installPath>/bin/oh-hub start`, where `<installPath>` is the repository for a local checkout or the plugin's cache folder
+  for a global install, `find ~/.cache/opencode -maxdepth 6 -path '*openhouse/bin/oh-hub' | head -1`). It runs in the work folder:
+  it opens the hub in a tmux session named after it, running
   `opencode` for the hub, and attaches; when that session already runs the hub it only attaches, and it never starts a
   second one. Inside tmux it starts nothing and prints the lines to start the hub beside your session. At every start the
   hub records its own pane (`oh-hub self`), as an orchestrator does with `oh-spawn --self`. OpenCode has no flag to

@@ -38,7 +38,7 @@ Ask the assistant to customise anything: roles, rules, skills' behaviour, option
 | `rotate_at_percent` | Context level that triggers a handoff: percent of the context window at which an agent hands off and is cleared | `50` |
 | `overnight_ceiling_usd` | Spending ceiling per overnight run (USD): a project may only lower this | `50` |
 | `heartbeat_minutes` | Overnight heartbeat interval (minutes): how often the orchestrator checks context, disk, queue and spend | `30` |
-| `hub_auto_start` | Hub: a plain opencode started in the hub's folder is told it is the hub and loads the hub skill, which takes one model turn; when off, start it with `<installPath>/bin/oh-hub start` | `true` |
+| `hub_auto_start` | Hub: a plain opencode started in the hub's folder is told it is the hub and loads the hub skill, which takes one model turn; when off, start it with `oh-hub start` (bare, in a session; `<installPath>/bin/oh-hub start` in a terminal) | `true` |
 | `hub_max_starts_per_day` | Hub: sessions started or woken per day while away: delegate mode: the most sessions the hub starts or wakes in 24 hours before it keeps the rest for you. A guideline the hub passes to oh-hub recover, not a guard | `10` |
 | `away_mcp_allow` | Away: MCP servers an away hub may use: comma-separated MCP server names, or mcp__<server>__<tool>, loaded for the hub started by oh-hub away (none by default). Allowing a server allows its write tools too | `empty` |
 | `min_free_gb` | Free disk (GB) below which cleanup runs: below this, sessions get a low-disk warning and cleanup runs | `20` |
